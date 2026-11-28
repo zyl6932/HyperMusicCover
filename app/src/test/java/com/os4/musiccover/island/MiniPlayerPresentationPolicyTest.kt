@@ -67,6 +67,38 @@ class MiniPlayerPresentationPolicyTest {
         assertFalse(selection.nativeRequestedFor(second))
     }
 
+    @Test fun dynamicNativeChoicePreservedAcrossActiveSessionSwitch() {
+        val selection = MiniPlayerSessionSelection()
+        val first = Any()
+        val second = Any()
+        selection.requestNative(first)
+
+        assertTrue(selection.observe(second, preserveExpanded = true))
+        assertTrue(selection.nativeRequestedFor(second))
+        assertFalse(selection.nativeRequestedFor(first))
+    }
+
+    @Test fun dynamicNativeChoiceResetsAfterSessionEndEvenWithPreserveFlag() {
+        val selection = MiniPlayerSessionSelection()
+        val first = Any()
+        val second = Any()
+        selection.requestNative(first)
+        selection.end(first)
+
+        assertTrue(selection.observe(second, preserveExpanded = true))
+        assertFalse(selection.nativeRequestedFor(second))
+    }
+
+    @Test fun dynamicMiniChoiceStaysMiniAcrossActiveSessionSwitch() {
+        val selection = MiniPlayerSessionSelection()
+        val first = Any()
+        val second = Any()
+        selection.observe(first)
+
+        assertTrue(selection.observe(second, preserveExpanded = true))
+        assertFalse(selection.nativeRequestedFor(second))
+    }
+
     @Test fun temporarySceneOcclusionNeverHidesBothPlayers() {
         val aodOrControlCenter = presentation(sceneVisible = false)
 

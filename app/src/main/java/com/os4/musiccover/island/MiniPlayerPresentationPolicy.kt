@@ -49,10 +49,12 @@ internal class MiniPlayerSessionSelection {
     private var sessionToken: Any? = null
     private var nativeRequested = false
 
-    fun observe(token: Any): Boolean {
+    fun observe(token: Any, preserveExpanded: Boolean = false): Boolean {
         if (sessionToken == token) return false
+        val hadSession = sessionToken != null
+        val keepNative = hadSession && nativeRequested && preserveExpanded
         sessionToken = token
-        nativeRequested = false
+        nativeRequested = keepNative
         return true
     }
 

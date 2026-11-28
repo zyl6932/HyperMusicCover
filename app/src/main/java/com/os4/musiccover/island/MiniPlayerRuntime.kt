@@ -1803,12 +1803,21 @@ object MiniPlayerRuntime {
     /** Main saw the media card move to another track (its "card track" log). */
     @JvmStatic fun cardTrackChanged() = live().forEach { it.cardTrackChanged() }
 
-    internal fun observeSession(token: Any, packageName: String): Boolean {
-        val changed = synchronized(selectionLock) { sessionSelection.observe(token) }
+    internal fun observeSession(
+        token: Any,
+        packageName: String,
+        preserveExpanded: Boolean = false,
+    ): Boolean {
+        var kept = false
+        val changed = synchronized(selectionLock) {
+            val c = sessionSelection.observe(token, preserveExpanded)
+            kept = sessionSelection.nativeRequestedFor(token)
+            c
+        }
         if (changed) {
-            restoreScene = false
+            if (!kept) restoreScene = false
             Xp.log("MCMini: media session -> $packageName@${Integer.toHexString(token.hashCode())}; " +
-                "dynamic choice reset to mini")
+                if (kept) "dynamic choice preserved as native" else "dynamic choice reset to mini")
         }
         return changed
     }

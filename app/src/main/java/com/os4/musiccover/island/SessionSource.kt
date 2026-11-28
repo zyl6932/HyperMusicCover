@@ -136,6 +136,12 @@ internal class SessionSource(
         return active.firstOrNull(::isUsable)
     }
 
+    /** Whether [token] still belongs to an actively playing/paused MediaSession (without gap grace). */
+    internal fun isSessionActive(token: Any): Boolean {
+        val active = runCatching { sessions?.getActiveSessions(null).orEmpty() }.getOrDefault(emptyList())
+        return active.any { it.sessionToken == token && playbackUsable(stateOf(it)?.state) }
+    }
+
     /**
      * A player between two tracks can say STOPPED or NONE for a moment. Read as the music ending,
      * the music island left the row, the card's suppression let go, and the whole media card

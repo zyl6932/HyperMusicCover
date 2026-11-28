@@ -2320,10 +2320,16 @@ internal class MiniPlayerController(
             if (chosen == null && previous != null && !sessionSource.isUsable(previous)) {
                 MiniPlayerRuntime.endSession(previous.sessionToken, "playback inactive")
             }
+            val preserveExpanded = chosen != null && previous != null &&
+                Main.keyguardLocked() && Main.screenOn() &&
+                sessionSource.isSessionActive(previous.sessionToken)
             runCatching { previous?.let { Gen.unsessionCallback(it, sessionSource.mediaListener) } }
             controller = chosen
             runCatching { chosen?.let { Gen.sessionCallback(it, sessionSource.mediaListener, handler) } }
             sessionSource.followLive(chosen)
+            if (chosen != null) {
+                MiniPlayerRuntime.observeSession(chosen.sessionToken, chosen.packageName, preserveExpanded)
+            }
             musicSince = System.currentTimeMillis()
             cachedCover = null
             // Another player: its artwork, not the last one's.
