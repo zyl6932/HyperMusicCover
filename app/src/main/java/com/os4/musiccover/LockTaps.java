@@ -234,6 +234,153 @@ public final class LockTaps {
         else sTwoWhy = why;
     }
 
+    // ---- double tap to sleep
+
+    /** The OEM's own switch, System `gesture_wakeup`, kept here rather than asked per tap. */
+    private static Boolean sSleepOn;
+    private static boolean sSleepWatched;
+
+    private static boolean doubleTapToSleepOn() {
+        Boolean on = sSleepOn;
+        if (on != null) return on;
+        Context c = Main.sAppCtx;
+        if (c == null) return false;
+        if (!sSleepWatched) {
+            sSleepWatched = true;
+            try {
+                c.getContentResolver().registerContentObserver(
+                        android.provider.Settings.System.getUriFor("gesture_wakeup"), false,
+                        new android.database.ContentObserver(Main.main()) {
+                            @Override
+                            public void onChange(boolean selfChange) {
+                                Context cc = Main.sAppCtx;
+                                sSleepOn = cc == null ? null : readSleepSetting(cc);
+                            }
+                        });
+            } catch (Throwable t) {
+                Xp.w(Main.TAG + "sleep setting watch failed: " + t);
+            }
+        }
+        sSleepOn = readSleepSetting(c);
+        return sSleepOn;
+    }
+
+    private static boolean readSleepSetting(Context c) {
+        try {
+            return android.provider.Settings.System.getInt(
+                    c.getContentResolver(), "gesture_wakeup", 0) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * The OEM decides double-tap-to-sleep in its own touch handling, which the views over the
+     * lock screen take the gesture away from before it runs. Rather than decide it a second
+     * time here, the events it would have missed are handed to its own DoubleTapHelper: it
+     * sees the whole gesture and sleeps the screen itself, as it always did over the cover.
+     */
+    private static java.lang.ref.WeakReference<Object> sInjector;
+    private static java.lang.reflect.Field sHelperField;
+    private static java.lang.reflect.Method sHelperTouch;
+
+    /** Installed with the tap hook: the OEM's injector is where its DoubleTapHelper lives. */
+    static void hookInjector(ClassLoader cl) {
+        try {
+            Class<?> c = Xp.findClass("com.android.keyguard.injector.KeyguardPanelViewInjector", cl);
+            Xp.hookAll("sysui.taps.injector", c, "onTouchEvent", chain -> {
+                Object self = chain.getThisObject();
+                Object held = sInjector == null ? null : sInjector.get();
+                if (self != null && self != held) sInjector = new java.lang.ref.WeakReference<>(self);
+                return chain.proceed();
+            });
+        } catch (Throwable t) {
+            Xp.w(Main.TAG + "injector hook failed: " + t);
+        }
+    }
+
+    /** The OEM's own double tap, fed the events it would otherwise never see. */
+    static void feedOemDoubleTap(MotionEvent ev) {
+        if (ev == null) return;
+        // This runs on every event of a drag; the helper only decides on these three, and
+        // asking the keyguard for anything per MOVE is wasted work.
+        int action = ev.getActionMasked();
+        if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_UP
+                && action != MotionEvent.ACTION_CANCEL) return;
+        if (!doubleTapToSleepOn()) return;
+        // bouncerShown(), not bouncerUp(): the pad's view is kept rather than looked up through
+        // the whole tree on every tap.
+        if (!Main.screenOn() || !Main.keyguardShowing() || Main.bouncerShown()) return;
+        Object inj = sInjector == null ? null : sInjector.get();
+        if (inj == null) return;
+        try {
+            if (sHelperField == null) {
+                java.lang.reflect.Field f = inj.getClass().getDeclaredField("doubleTapHelper");
+                f.setAccessible(true);
+                sHelperField = f;
+            }
+            Object helper = sHelperField.get(inj);
+            if (helper == null) return;
+            if (sHelperTouch == null) {
+                java.lang.reflect.Method m = helper.getClass()
+                        .getDeclaredMethod("onTouchEvent", MotionEvent.class);
+                m.setAccessible(true);
+                sHelperTouch = m;
+            }
+            sHelperTouch.invoke(helper, ev);
+        } catch (Throwable t) {
+            Xp.log(Main.TAG + "double tap feed failed: " + t);
+        }
+    }
+
+    // ---- the island's own taps: a pair there opens the cover once and stops
+
+    /** The framework's window, plus the margin armLockTap uses and for its reason. */
+    private static final long SLEEP_TAP_MS =
+            android.view.ViewConfiguration.getDoubleTapTimeout() + 60L;
+    private static long sIslandTapAt;
+    private static float sIslandTapX, sIslandTapY;
+    private static boolean sSwallowRest;
+    private static float sIslandSlop = -1f;
+
+    private static float islandSlop() {
+        if (sIslandSlop < 0f) {
+            Context c = Main.sAppCtx;
+            sIslandSlop = c == null ? 100f
+                    : android.view.ViewConfiguration.get(c).getScaledDoubleTapSlop();
+        }
+        return sIslandSlop;
+    }
+
+    /** A DOWN the island took. */
+    static void noteIslandTapDown(float x, float y) {
+        sIslandTapAt = android.os.SystemClock.uptimeMillis();
+        sIslandTapX = x;
+        sIslandTapY = y;
+    }
+
+    /**
+     * The island's first tap already opened the cover; the second is taken and dropped, so it
+     * neither sleeps the screen nor acts on the cover it opened.
+     */
+    static boolean takeIslandSecondTap(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (sSwallowRest) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                sSwallowRest = false;
+            }
+            return true;
+        }
+        if (action != MotionEvent.ACTION_DOWN || sIslandTapAt == 0) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean pair = now - sIslandTapAt <= SLEEP_TAP_MS
+                && Math.hypot(ev.getRawX() - sIslandTapX, ev.getRawY() - sIslandTapY) <= islandSlop();
+        sIslandTapAt = 0;
+        if (!pair) return false;
+        sSwallowRest = true;
+        return true;
+    }
+
     /**
      * Holds a tap on the cover back until it cannot be the first half of a double tap.
      *
@@ -360,6 +507,7 @@ public final class LockTaps {
                 } catch (Throwable ignored) {
                 }
                 if (ev != null) {
+                    if (takeIslandSecondTap(ev)) return Boolean.TRUE;
                     // A touch on the lit lock screen counts as the user being there.
                     Main.touchKeepsAwake();
                     // Whether this gesture began on the control centre, decided at the DOWN and
@@ -395,7 +543,13 @@ public final class LockTaps {
                     // A gesture that starts on the mini player is the mini player's alone: its
                     // swipe up would otherwise also be swipe-to-unlock.
                     try {
-                        if (MiniPlayerRuntime.routeTouch(ev)) return Boolean.TRUE;
+                        if (MiniPlayerRuntime.routeTouch(ev)) {
+                            // The island takes its own taps: a pair there is not the OEM's.
+                            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                                noteIslandTapDown(ev.getRawX(), ev.getRawY());
+                            }
+                            return Boolean.TRUE;
+                        }
                     } catch (Throwable ignored) {
                     }
                     // A downward swipe on the media card folds it back into the mini player. Seen
@@ -427,8 +581,13 @@ public final class LockTaps {
                     }
                     feedTap(ev);
                 }
-                return chain.proceed();
+                // A gesture a view under this window took never reached the window's own
+                // onTouchEvent, where the OEM decides double-tap-to-sleep: handed to it here.
+                Object result = chain.proceed();
+                if (Boolean.TRUE.equals(result)) feedOemDoubleTap(ev);
+                return result;
             });
+            hookInjector(cl);
             Xp.log(Main.TAG + "lock screen tap hooked");
         } catch (Throwable t) {
             Xp.w(Main.TAG + "lock screen tap hook failed: " + t);
