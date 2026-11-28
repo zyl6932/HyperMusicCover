@@ -89,15 +89,46 @@ public final class CardPageButton {
         }
     }
 
-    /** Whether a raw screen point lands on the slot the glyph is covering. */
+    /**
+     * Whether a raw screen point lands on the drawn page-button glyph.
+     *
+     * place() shifts the glyph ~20px left of action4 to align under media_seamless_image, so hit
+     * testing follows the drawn glyph's screen bounds (expanded to the slot's touch target size
+     * while staying strictly clear of action3).
+     */
     public static boolean contains(float x, float y) {
+        View h = sHost;
         View s = sSlot;
         Glyph g = sGlyph;
-        if (s == null || g == null || g.alpha < 0.5f || !s.isShown()) return false;
-        int[] loc = new int[2];
-        s.getLocationOnScreen(loc);
-        return x >= loc[0] && x < loc[0] + s.getWidth()
-                && y >= loc[1] && y < loc[1] + s.getHeight();
+        if (h == null || s == null || g == null || g.alpha < 0.5f || !s.isShown()) return false;
+        android.graphics.Rect b = g.getBounds();
+        if (b.isEmpty()) return false;
+        int[] hostLoc = new int[2];
+        h.getLocationOnScreen(hostLoc);
+        float cx = hostLoc[0] + b.exactCenterX();
+        float cy = hostLoc[1] + b.exactCenterY();
+        float halfW = Math.max(b.width(), s.getWidth()) * 0.5f;
+        float halfH = Math.max(b.height(), s.getHeight()) * 0.5f;
+        int[] slotLoc = new int[2];
+        s.getLocationOnScreen(slotLoc);
+        // Union drawn glyph box with hidden action4 slot so the shifted-away strip of clickable
+        // invisible action4 never leaks taps to the underlying player button.
+        float left = Math.min(cx - halfW, slotLoc[0]);
+        float right = Math.max(cx + halfW, slotLoc[0] + s.getWidth());
+        float top = Math.min(cy - halfH, slotLoc[1]);
+        float bottom = Math.max(cy + halfH, slotLoc[1] + s.getHeight());
+        View next = h.findViewById(id(h, false));
+        if (next != null && next.isShown() && next.getWidth() > 0) {
+            int[] nextLoc = new int[2];
+            next.getLocationOnScreen(nextLoc);
+            float nextCx = nextLoc[0] + next.getWidth() * 0.5f;
+            if (nextCx < cx) {
+                left = Math.max(left, nextLoc[0] + next.getWidth());
+            } else {
+                right = Math.min(right, nextLoc[0]);
+            }
+        }
+        return x >= left && x < right && y >= top && y < bottom;
     }
 
     public static String describe() {

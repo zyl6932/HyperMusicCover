@@ -254,7 +254,9 @@ object MiniPlayerRuntime {
             )
             Xp.hookAll("sysui.mini.header_visibility", cls, "setVisibility") { chain ->
                 val args = chain.args.toTypedArray()
-                if (args.size == 1 && args[0] == View.VISIBLE && keepNativeHeaderInvisible()) {
+                val view = chain.thisObject as? View
+                if (view != null && args.size == 1 && args[0] == View.VISIBLE &&
+                    shouldKeepHeaderInvisible(view)) {
                     args[0] = View.INVISIBLE
                 }
                 chain.proceed(args)
@@ -1794,8 +1796,8 @@ object MiniPlayerRuntime {
     @JvmStatic fun cardHeldDy(card: View): Float =
         live().firstNotNullOfOrNull { it.cardHeldDy(card) } ?: 0f
 
-    private fun keepNativeHeaderInvisible(): Boolean = synchronized(controllers) {
-        controllers.values.any { it.controller.hardSuppressionActive() }
+    private fun shouldKeepHeaderInvisible(view: View): Boolean = synchronized(controllers) {
+        controllers.values.any { it.controller.ownsSuppressedHeader(view) }
     }
 
     /** Main saw the media card move to another track (its "card track" log). */

@@ -407,6 +407,7 @@ public final class LockTaps {
                             MotionEvent cancel = MotionEvent.obtain(ev);
                             cancel.setAction(MotionEvent.ACTION_CANCEL);
                             try {
+                                feedTap(cancel);
                                 chain.proceed(new Object[]{cancel});
                             } finally {
                                 cancel.recycle();
@@ -417,19 +418,11 @@ public final class LockTaps {
                     } catch (Throwable t) {
                         MiniPlayerRuntime.noteTouch("card swipe failed: " + t);
                     }
-                    // The card's page button, ahead of the artwork for no reason but that the two
-                    // never overlap. Taken whole for the same reason the artwork's is: under it
-                    // is the card, whose own click opens the player.
+                    // Deferred tap-vs-drag disambiguation for page button, title, and artwork:
+                    // DOWN and MOVE flow through untouched so drags starting on those regions work;
+                    // a stationary quick UP sends a synthetic CANCEL to the tree and runs our tap.
                     try {
-                        if (Main.swallowPageTap(ev)) return Boolean.TRUE;
-                    } catch (Throwable ignored) {
-                    }
-                    try {
-                        if (CardTouch.swallowTitleTap(ev)) return Boolean.TRUE;
-                    } catch (Throwable ignored) {
-                    }
-                    try {
-                        if (Main.swallowArtTap(ev)) return Boolean.TRUE;
+                        if (handleCardTap(ev, chain)) return Boolean.TRUE;
                     } catch (Throwable ignored) {
                     }
                     feedTap(ev);
@@ -440,5 +433,87 @@ public final class LockTaps {
         } catch (Throwable t) {
             Xp.w(Main.TAG + "lock screen tap hook failed: " + t);
         }
+    }
+
+    private static boolean handleCardTap(MotionEvent ev,
+                                         io.github.libxposed.api.XposedInterface.Chain chain)
+            throws Throwable {
+        com.os4.musiccover.card.CardTapDisambiguator dis = CardTouch.sCardTap;
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            float x = ev.getRawX(), y = ev.getRawY();
+            com.os4.musiccover.card.CardTapDisambiguator.Target target =
+                    com.os4.musiccover.card.CardTapDisambiguator.Target.NONE;
+            if (Main.pageTapAt(x, y)) {
+                target = com.os4.musiccover.card.CardTapDisambiguator.Target.PAGE;
+            } else if (CardTouch.titleTapAt(x, y)) {
+                target = com.os4.musiccover.card.CardTapDisambiguator.Target.TITLE;
+            } else if (Main.artTapAt(x, y, true)) {
+                target = com.os4.musiccover.card.CardTapDisambiguator.Target.ART;
+            }
+            dis.onDown(target, x, y, android.os.SystemClock.uptimeMillis());
+            return false;
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            dis.onPointerDown();
+            return false;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (dis.armedTarget() != com.os4.musiccover.card.CardTapDisambiguator.Target.NONE) {
+                float slop = Main.sAppCtx != null
+                        ? android.view.ViewConfiguration.get(Main.sAppCtx).getScaledTouchSlop()
+                        : Main.ART_TAP_SLOP;
+                dis.onMove(ev.getRawX(), ev.getRawY(), ev.getPointerCount(), slop);
+            }
+            return false;
+        }
+        if (action == MotionEvent.ACTION_CANCEL) {
+            dis.disarm();
+            return false;
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            com.os4.musiccover.card.CardTapDisambiguator.Target armed = dis.armedTarget();
+            if (armed == com.os4.musiccover.card.CardTapDisambiguator.Target.NONE) return false;
+            float x = ev.getRawX(), y = ev.getRawY();
+            boolean inside = false;
+            if (armed == com.os4.musiccover.card.CardTapDisambiguator.Target.PAGE) {
+                inside = Main.pageTapAt(x, y);
+            } else if (armed == com.os4.musiccover.card.CardTapDisambiguator.Target.TITLE) {
+                inside = CardTouch.titleTapAt(x, y);
+            } else if (armed == com.os4.musiccover.card.CardTapDisambiguator.Target.ART) {
+                inside = Main.artTapAt(x, y, false);
+            }
+            float slop = Main.sAppCtx != null
+                    ? android.view.ViewConfiguration.get(Main.sAppCtx).getScaledTouchSlop()
+                    : Main.ART_TAP_SLOP;
+            com.os4.musiccover.card.CardTapDisambiguator.Result res = dis.onUp(
+                    x, y, slop, inside, android.os.SystemClock.uptimeMillis(), Main.ART_TAP_MS);
+            if (res.outcome == com.os4.musiccover.card.CardTapDisambiguator.Outcome.PASS) {
+                return false;
+            }
+            MotionEvent cancel = MotionEvent.obtain(ev);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            try {
+                feedTap(cancel);
+                chain.proceed(new Object[]{cancel});
+            } finally {
+                cancel.recycle();
+            }
+            if (res.outcome == com.os4.musiccover.card.CardTapDisambiguator.Outcome.CONSUME_ACTION) {
+                try {
+                    if (res.target == com.os4.musiccover.card.CardTapDisambiguator.Target.PAGE) {
+                        Main.onPageTap();
+                    } else if (res.target == com.os4.musiccover.card.CardTapDisambiguator.Target.TITLE) {
+                        CardTouch.onTitleTap();
+                    } else if (res.target == com.os4.musiccover.card.CardTapDisambiguator.Target.ART) {
+                        Main.onArtTap();
+                    }
+                } catch (Throwable t) {
+                    Xp.w(Main.TAG + "card tap action failed: " + t);
+                }
+            }
+            return true;
+        }
+        return false;
     }
 }

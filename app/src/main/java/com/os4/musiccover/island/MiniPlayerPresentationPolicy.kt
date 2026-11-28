@@ -103,6 +103,8 @@ internal class WeakViewOverrideRegistry<T : Any> {
     val hasOverrides: Boolean
         get() = originals.isNotEmpty()
 
+    fun contains(target: T): Boolean = originals.containsKey(target)
+
     fun suppress(target: T, visibility: Int, alpha: Float,
                  translationX: Float = 0f, translationY: Float = 0f,
                  scaleX: Float = 1f, scaleY: Float = 1f,

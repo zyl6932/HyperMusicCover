@@ -553,9 +553,6 @@ public class Main extends XposedModule {
      * decision that was made about a different song.
      */
     public static volatile boolean sTapSuppressed;
-    /** Set for the length of one gesture that started on the card's artwork and is ours. */
-    public static boolean sArtSwallow;
-    private static long sArtDownAt;
     /** Longer than a tap is a press, a drag or a scroll, and none of those mean expand. */
     public static final long ART_TAP_MS = 500L;
     /** Px of forgiveness around the thumbnail. The card slides; fingers are not pixels. */
@@ -3584,74 +3581,40 @@ public class Main extends XposedModule {
      * inside and been brief: a drag that began on the artwork does nothing rather than toggling
      * on release.
      */
-    private static boolean sPageSwallow;
-    private static long sPageDownAt;
-
-    /**
-     * The card's page button, taken at the window's dispatch for the reasons swallowArtTap
-     * gives: nothing on the card itself is ever offered the gesture first. Acts at UP, inside
-     * and brief, so a drag that happens to start on it is a drag that does nothing.
-     */
-    static boolean swallowPageTap(MotionEvent ev) {
-        int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            sPageSwallow = screenOn() && keyguardShowing() && onKeyguardNow()
-                    && !bouncerUp() && !sGestureOnCentre && !ChargeAnim.sGestureOnCharge
-                    && CardPageButton.contains(ev.getRawX(), ev.getRawY());
-            if (sPageSwallow) sPageDownAt = android.os.SystemClock.uptimeMillis();
-            return sPageSwallow;
-        }
-        if (!sPageSwallow) return false;
-        if (action == MotionEvent.ACTION_UP) {
-            sPageSwallow = false;
-            long held = android.os.SystemClock.uptimeMillis() - sPageDownAt;
-            if (held < ART_TAP_MS && CardPageButton.contains(ev.getRawX(), ev.getRawY())) {
-                String why = toggleLyricPage();
-                Xp.log(TAG + "page button: " + (why == null ? LockTaps.sTwoWhy : why));
-            }
-        } else if (action == MotionEvent.ACTION_CANCEL) {
-            sPageSwallow = false;
-        }
-        return true;
+    /** Whether (x, y) is an eligible lockscreen page-button tap target right now. */
+    static boolean pageTapAt(float x, float y) {
+        return screenOn() && keyguardShowing() && onKeyguardNow()
+                && !bouncerUp() && !sGestureOnCentre && !ChargeAnim.sGestureOnCharge
+                && CardPageButton.contains(x, y);
     }
 
-    static boolean swallowArtTap(MotionEvent ev) {
-        int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            // With the cover switched off the artwork is the OEM's again: its tap would only
-            // lead to a cover that is not allowed to open.
-            boolean onCard = (Settings.COVER_FEATURE.on() || sCoverMode)
-                    && (wantsArtTap() || MiniPlayerRuntime.wantsNativeArtworkGesture())
-                    && screenOn() && keyguardShowing() && onKeyguardNow()
-                    && !bouncerUp() && !sGestureOnCentre && !ChargeAnim.sGestureOnCharge;
-            sArtSwallow = onCard && artRectContains(ev.getRawX(), ev.getRawY());
-            if (sArtSwallow) {
-                sArtDownAt = android.os.SystemClock.uptimeMillis();
-            } else if (onCard && sVerbose) {
-                // For telling "the rectangle is wrong" from "the state is wrong" without
-                // guessing, which is how the mirror above was found.
-                Xp.log(TAG + "artwork tap missed at " + ev.getRawX() + "," + ev.getRawY()
-                        + " (art " + artRectDesc() + ")");
-            }
-            return sArtSwallow;
+    static void onPageTap() {
+        String why = toggleLyricPage();
+        Xp.log(TAG + "page button: " + (why == null ? LockTaps.sTwoWhy : why));
+    }
+
+    /** Whether (x, y) is an eligible lockscreen artwork tap target right now. */
+    static boolean artTapAt(float x, float y, boolean logMiss) {
+        boolean onCard = (Settings.COVER_FEATURE.on() || sCoverMode)
+                && (wantsArtTap() || MiniPlayerRuntime.wantsNativeArtworkGesture())
+                && screenOn() && keyguardShowing() && onKeyguardNow()
+                && !bouncerUp() && !sGestureOnCentre && !ChargeAnim.sGestureOnCharge;
+        if (!onCard) return false;
+        if (artRectContains(x, y)) return true;
+        if (logMiss && sVerbose) {
+            Xp.log(TAG + "artwork tap missed at " + x + "," + y + " (art " + artRectDesc() + ")");
         }
-        if (!sArtSwallow) return false;
-        if (action == MotionEvent.ACTION_UP) {
-            sArtSwallow = false;
-            long held = android.os.SystemClock.uptimeMillis() - sArtDownAt;
-            if (held < ART_TAP_MS && artRectContains(ev.getRawX(), ev.getRawY())) {
-                // The same rectangle is both the way in and the way out, and which one it is
-                // is read at UP rather than at DOWN: a cover that came up under the finger
-                // during the gesture (the OEM can re-lay the card out at any point) would
-                // otherwise send the tap the wrong way.
-                if (sCoverMode) exitFromTap("artwork tapped");
-                else if (MiniPlayerRuntime.wantsNativeArtworkGesture()) miniPlayerEnterCover();
-                else enterFromTap("artwork tapped");
-            }
-        } else if (action == MotionEvent.ACTION_CANCEL) {
-            sArtSwallow = false;
-        }
-        return true;
+        return false;
+    }
+
+    static void onArtTap() {
+        // The same rectangle is both the way in and the way out, and which one it is
+        // is read at UP rather than at DOWN: a cover that came up under the finger
+        // during the gesture (the OEM can re-lay the card out at any point) would
+        // otherwise send the tap the wrong way.
+        if (sCoverMode) exitFromTap("artwork tapped");
+        else if (MiniPlayerRuntime.wantsNativeArtworkGesture()) miniPlayerEnterCover();
+        else enterFromTap("artwork tapped");
     }
 
     /** The artwork's rectangle as this code sees it, for the log line above. */
@@ -4346,10 +4309,7 @@ public class Main extends XposedModule {
         // the last song's at that moment - so the motion cover follows the metadata itself. It
         // keys on the song, so a player singing into TITLE does not look it up per line.
         if (sCoverMode) MotionCover.onCover(Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD);
-        if (!Settings.AUTO.on() || !MediaCard.sCardShowing) return;
-        // The user tapped the cover away and the card is still up. The one case where "there is
-        // a card" must not mean "put the cover back".
-        if (sTapSuppressed) return;
+        if (!MediaCard.sCardShowing) return;
         String key = MediaCard.sCardKey.isEmpty() ? trackKey(sWatched) : MediaCard.sCardKey;
         // One track, several keys. The string itself changes under a track that has not: the
         // card's own key is pkg|song|artist and the session fallback appends the album, so the
@@ -4360,21 +4320,16 @@ public class Main extends XposedModule {
         // that answered it was the media card's small thumbnail, so the cover came up soft on the
         // second lock and every lock after it. Same track means same package and same title - the
         // two fields all three shapes agree on - and then there is nothing for the cover to do.
-        if (sCoverMode && (key.equals(sTrackKey) || sameTrack(key, sTrackKey))) {
-            // The lyric is not so sure. A provider module cannot write its lyric until the
-            // player has told it what is playing, so the payload lands on a session this has
-            // already settled as the same track - and this return was the only thing between it
-            // and the re-read that would pick it up. LockLyrics.onTrack was reachable from here
-            // and nowhere else, so with the cover on, a module that was a second late lost the
-            // song to whatever the network had found in the meantime, for the whole song.
-            //
-            // Its same-track path costs a getPlaybackState and a metadata read, and does nothing
-            // at all unless the session is carrying a payload that song has not been read
-            // against - each payload once, three per track. Cheap enough to reach from a path
-            // that a title-in-the-metadata player runs on every sung line.
-            LockLyrics.onTrack(key, sWatched);
-            CoverPush.retryMissingArt();
-            return;
+        if (key.equals(sTrackKey) || sameTrack(key, sTrackKey)) {
+            if (sCoverMode) {
+                LockLyrics.onTrack(key, sWatched);
+                CoverPush.retryMissingArt();
+                return;
+            }
+            if (!Settings.AUTO.on() || sTapSuppressed) {
+                LockLyrics.onTrack(key, sWatched);
+                return;
+            }
         }
         sTrackKey = key;
         long ctNow = android.os.SystemClock.uptimeMillis();
@@ -4396,11 +4351,9 @@ public class Main extends XposedModule {
         Xp.log(TAG + "card track: " + key);
         MiniPlayerRuntime.cardTrackChanged();
         // Started here rather than once the cover has settled, so the fetch overlaps the
-        // transition instead of following it.
+        // transition instead of following it. Runs even when AUTO is off or the cover was tapped
+        // away so lyrics and prefetch always track the card's current session.
         LockLyrics.onTrack(key, sWatched);
-        // What is coming after this one, for the next press. Always, not only when the cover is
-        // on: the queue is what makes a press answerable at all, and reading it costs nothing
-        // when it has not moved.
         Prefetch.onTrack(sWatched);
         // The player has caught up with a press this already acted on, and the cover on screen is
         // the right one. Pushing again would compose the same picture and fade it over itself.
@@ -4408,9 +4361,12 @@ public class Main extends XposedModule {
             Xp.log(TAG + "cover already up from the press, no second push");
             return;
         }
-        if (sCoverMode) CoverPush.pushArtAsync(true, true);
-        else if (explicitEntry || !MiniPlayerRuntime.mediaCollapsedByDefault(sAppCtx))
+        if (sCoverMode) {
+            CoverPush.pushArtAsync(true, true);
+        } else if (Settings.AUTO.on() && !sTapSuppressed
+                && (explicitEntry || !MiniPlayerRuntime.mediaCollapsedByDefault(sAppCtx))) {
             setCoverEnabled(true, true);
+        }
     }
 
     /**

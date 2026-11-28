@@ -524,6 +524,23 @@ public final class HyperChanger {
     }
 
     /**
+     * Restores level 0 on any glow-upgraded HyperProgressSeekBar that lacks mHeadAlphaAnimator
+     * before our onTouchEvent guard hook is retired, avoiding a SystemUI NPE on subsequent drags.
+     */
+    static void retireBarGlow() {
+        java.util.List<android.view.View> bars;
+        synchronized (sGlowBars) {
+            bars = new java.util.ArrayList<>(sGlowBars.keySet());
+        }
+        for (android.view.View bar : bars) {
+            if (bar == null) continue;
+            if (!hasHeadAnimator(bar)) {
+                clearBarGlow(bar);
+            }
+        }
+    }
+
+    /**
      * The editor and the always-on display, which judge a wallpaper's depth all over again with
      * their own copies of the same classes.
      */
