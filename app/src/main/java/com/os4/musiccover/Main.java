@@ -253,7 +253,7 @@ public class Main extends XposedModule {
      * light glyphs, and drew a white clock on a white cover - with `cover luma 0.43` in the log
      * as the only trace, and every number in it self-consistent.
      *
-     * Written by placeCollapsedClock() from where the date and the clock actually ended up, and
+     * Written by updateColorBand() from where the date and the clock actually ended up, and
      * used whenever it has been written. The constants stay as the answer for the frames before
      * the first placement, which is also the only case they were ever right for.
      */
@@ -380,9 +380,9 @@ public class Main extends XposedModule {
      * measure.
      *
      * Not the top of the travel. That is the style's own glyph height, because the collapse
-     * cannot grow a clock - kForBox() caps k at 1 - so the app stops its slider there and this
-     * only has to stay above any glyph on any screen. 256dp is 768px on this 480dpi device,
-     * against 448px measured for the tallest clock here.
+     * cannot grow a clock - effectiveClockSize() caps the size at 1 - so the app stops its slider
+     * there and this only has to stay above any glyph on any screen. 256dp is 768px on this
+     * 480dpi device, against 448px measured for the tallest clock here.
      */
     private static final float CLOCK_HEIGHT_MAX_DP = SettingSpec.CLOCK_HEIGHT.max;
     /** The smallest scale ever written to a view, so no style can collapse itself to nothing. */
@@ -1358,7 +1358,7 @@ public class Main extends XposedModule {
         // AnimationHelper.mClockAnima.notifStateChange, and each style overrides that with its
         // own animation. Only AllInOneClockAnimation goes on to
         // KeyguardClockNotifInteractor.setNotifY. Measured with the classic style selected: zero
-        // setNotifY calls across a full enter and exit of cover mode, so applyCollapse() never
+        // setNotifY calls across a full enter and exit of cover mode, so ClockCollapse never
         // ran and the whole clock half of the module was dead there - not because anything was
         // broken, but because nobody was driving it.
         //

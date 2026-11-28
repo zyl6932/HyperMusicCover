@@ -290,7 +290,7 @@ public final class ClockViews {
     public static final java.util.WeakHashMap<View, Integer> sNoClockAt =
             new java.util.WeakHashMap<>();
 
-    /** The date view the cache above was filled against. See placeCollapsedClock(). */
+    /** The date view the cache above was filled against. See Main.noteDateView(). */
     public static View sDateView;
 
     /**
@@ -635,7 +635,7 @@ public final class ClockViews {
         // with it, and in cover mode that is the normal state: all_in_one draws the WHOLE clock
         // in the background tree (hour_view and minute_view both visible, the foreground copy
         // left at 0x0), while the foreground `#time_group` still answers the id lookup and is
-        // still VISIBLE. Voiding on it meant placeCollapsedClock() never ran a single frame,
+        // still VISIBLE. Voiding on it meant ClockCollapse.frame() never ran a single frame,
         // and the size slider did nothing at all - on the style that was supposed to be the
         // working one.
         //
@@ -658,7 +658,7 @@ public final class ClockViews {
     /**
      * {width, height, screen y of the top} for the collapsed clock at scale 1, for the app's
      * preview. Multiplying the first two by the clock scale gives exactly what
-     * placeCollapsedClock() puts on screen: it pivots on the glyph top, so the top edge does
+     * ClockCollapse.frame() puts on screen: it pivots on the glyph top, so the top edge does
      * not move with the scale and this y holds for every scale.
      *
      * Uses the same safe-area destination as the lock screen, including optional decorations
@@ -756,7 +756,7 @@ public final class ClockViews {
      * the date used to be required for placement. It is now optional content; finding none
      * must not prevent the clock from being placed against the window safe area.
      *
-     * Sticky, because placeCollapsedClock() compares this against the view it placed against
+     * Sticky, because Main.noteDateView() compares this against the view it placed against
      * last and clears its caches when it changes: a date that alternated between two
      * candidates on consecutive frames would re-adopt the offset every frame.
      */

@@ -86,7 +86,7 @@ public final class MediaCard {
      * How far the card is into the cover look: 0 is the card as the OEM draws it, 1 is the
      * artwork hidden and the text centred.
      *
-     * Deliberately NOT an animator of its own. applyCollapse() already derives a 0..1 progress
+     * Deliberately NOT an animator of its own. ClockCollapse already derives a 0..1 progress
      * from the notifY of the frame it is on, and both the clock's collapse scale and the glass
      * morph are read off it; hanging the card off the same number means the OEM's spring drives
      * the thumbnail, the clock and the glass together, and there is nothing left to keep in sync.
