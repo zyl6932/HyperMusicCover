@@ -619,6 +619,10 @@ public final class MediaCard {
         if (!Settings.AUTO.on()) {
             sCardShowing = showing;
             MiniPlayerRuntime.refresh();
+            if (showing) {
+                if (Main.sCoverMode || Main.wantsArtTap()) applyMediaCard();
+                Main.rebindSession();
+            }
             return;
         }
         if (showing) {

@@ -1822,6 +1822,10 @@ internal class MiniPlayerController(
     fun hardSuppressionActive(): Boolean = nativeSuppressionRequested &&
         (morph == null || flightState.noteMorphKey != null && flightState.noteMorphKey != MUSIC_ISLAND)
 
+    /** Scopes the process-wide MiuiMediaHeaderView.setVisibility hook to this controller's keyguard header. */
+    fun ownsSuppressedHeader(view: View): Boolean = hardSuppressionActive() &&
+        (suppressedHeaders.contains(view) || header?.get() === view || Main.miniPlayerMediaHeader() === view)
+
     /** A morph into the cover or the lyrics landed on the card at this uptime, the scene not up yet. */
     private var sceneLandedAt = 0L
 

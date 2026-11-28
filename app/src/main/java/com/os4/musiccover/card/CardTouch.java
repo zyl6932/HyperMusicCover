@@ -40,36 +40,19 @@ public final class CardTouch {
         Main.sCardTitleTapped = on ? title : null;
     }
 
-    static boolean sTitleSwallow;
+    /** Unified tap-vs-drag disambiguator for page button, title play/pause, and artwork toggle. */
+    public static final CardTapDisambiguator sCardTap = new CardTapDisambiguator();
 
-    static long sTitleDownAt;
+    /** Whether the current lockscreen state allows tapping the centred title words to play/pause. */
+    public static boolean titleTapAt(float x, float y) {
+        return Main.sCardTitleTapped != null
+                && Main.screenOn() && Main.keyguardShowing() && Main.onKeyguardNow()
+                && !Main.bouncerUp() && !Main.sGestureOnCentre && !ChargeAnim.sGestureOnCharge
+                && titleInkContains(x, y);
+    }
 
-    /**
-     * The title's play/pause, on the line of text as it is drawn - translation included, so
-     * the centred words and nothing either side of them. Whole gesture, acted on at a brief UP
-     * that stayed inside, as the artwork's is; anything else on the card is left to the OEM.
-     */
-    public static boolean swallowTitleTap(MotionEvent ev) {
-        int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            sTitleSwallow = Main.sCardTitleTapped != null
-                    && Main.screenOn() && Main.keyguardShowing() && Main.onKeyguardNow()
-                    && !Main.bouncerUp() && !Main.sGestureOnCentre && !ChargeAnim.sGestureOnCharge
-                    && titleInkContains(ev.getRawX(), ev.getRawY());
-            if (sTitleSwallow) sTitleDownAt = android.os.SystemClock.uptimeMillis();
-            return sTitleSwallow;
-        }
-        if (!sTitleSwallow) return false;
-        if (action == MotionEvent.ACTION_UP) {
-            sTitleSwallow = false;
-            long held = android.os.SystemClock.uptimeMillis() - sTitleDownAt;
-            if (held < Main.ART_TAP_MS && titleInkContains(ev.getRawX(), ev.getRawY())) {
-                togglePlayback();
-            }
-        } else if (action == MotionEvent.ACTION_CANCEL) {
-            sTitleSwallow = false;
-        }
-        return true;
+    public static void onTitleTap() {
+        togglePlayback();
     }
 
     static boolean titleInkContains(float x, float y) {
@@ -220,7 +203,7 @@ public final class CardTouch {
                     return SWIPE_NONE;
                 }
                 sCardSwipeFired = true;
-                Main.sArtSwallow = false;
+                sCardTap.disarm();
                 if (sCardSwipeSpread) {
                     if (!MiniPlayerRuntime.beginSpreadCollapse(ev, sCardSwipeY)) {
                         sCardSwipeFired = false;
