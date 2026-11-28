@@ -56,18 +56,33 @@ public final class KeepDim {
     /** What the wallpaper process was last told; NaN before the first send. */
     private static float sSent = Float.NaN;
 
-    /** Main thread. p is the cover look's progress, 0 the OEM's lock screen and 1 the lyric page. */
-    public static void apply(float p) {
+    /** Quantises progress to the shader dim target, snapping both ends. */
+    static float quantise(float p) {
         float t = Math.max(0f, Math.min(1f, p));
         // Snap the ends: a spring's last frame lands a hair short of 1 (0.958 measured), and
         // a target of 0.239 instead of 0.25 leaves the wallpaper a little brighter than the
         // look's own number - every time, at rest, until the next transition.
-        float want = t >= 0.95f ? MAX_ALPHA : t <= 0.05f ? 0f : t * MAX_ALPHA;
+        return t >= 0.95f ? MAX_ALPHA : t <= 0.05f ? 0f : t * MAX_ALPHA;
+    }
+
+    /**
+     * Both endpoints (0 and MAX_ALPHA) always go out when changed: a quantised step must neither
+     * leave a few percent of dim behind on exit nor stall short of full dim on arrival.
+     */
+    static boolean shouldSend(float want, float lastSent) {
+        if (!Float.isNaN(lastSent) && want == lastSent) return false;
+        if (want != 0f && want != MAX_ALPHA && !Float.isNaN(lastSent)
+                && Math.abs(want - lastSent) < STEP) {
+            return false;
+        }
+        return true;
+    }
+
+    /** Main thread. p is the cover look's progress, 0 the OEM's lock screen and 1 the lyric page. */
+    public static void apply(float p) {
+        float want = quantise(p);
         sWant = want;
-        if (!Float.isNaN(sSent) && want == sSent) return;
-        // Zero always goes out: a quantised step must not leave a few percent of dim behind
-        // when the lyric page leaves.
-        if (want != 0f && !Float.isNaN(sSent) && Math.abs(want - sSent) < STEP) return;
+        if (!shouldSend(want, sSent)) return;
         send(want);
     }
 

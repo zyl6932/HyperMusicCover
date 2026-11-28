@@ -116,6 +116,12 @@ public final class VideoTakeover {
     private static final String COVER_VIDEO_BLUR_FILE = "mc_cover_blur.mp4";
     private static java.util.concurrent.ExecutorService sVideoWorker;
 
+    public static void resetWorker() {
+        synchronized (WallpaperProbe.class) {
+            sVideoWorker = null;
+        }
+    }
+
     /** The cover video's encoder, built on first use so retirement owns it (Gen.retireOnMain). */
     private static java.util.concurrent.ExecutorService videoWorker() {
         synchronized (WallpaperProbe.class) {
@@ -387,11 +393,13 @@ public final class VideoTakeover {
                     boolean attach = ps.length == 1
                             && (ps[0] == android.view.SurfaceHolder.class
                             || ps[0].getName().endsWith("UniversalWallpaper$UniversalEngine"));
-                    if (!attach && !ENGINE_LIFECYCLE.contains(m.getName())) continue;
-                    final boolean keyguardCall = m.getParameterCount() == 2
+                    boolean hideUnlock = EngineNames.isUnlockHideKeyguard(m);
+                    if (!attach && !hideUnlock && !ENGINE_LIFECYCLE.contains(m.getName())) continue;
+                    final boolean keyguardCall = hideUnlock
+                            || (m.getParameterCount() == 2
                             && (m.getName().equals("showKeyguardWallpaper")
-                            || m.getName().equals("hideKeyguardWallpaper"));
-                    final boolean showing = m.getName().equals("showKeyguardWallpaper");
+                            || m.getName().equals("hideKeyguardWallpaper")));
+                    final boolean showing = !hideUnlock && m.getName().equals("showKeyguardWallpaper");
                     Xp.hook("wall.video.engine_lifecycle", m, chain -> {
                         Object self = chain.getThisObject();
                         noteVideoEngine(self);
@@ -422,8 +430,13 @@ public final class VideoTakeover {
                     "com.miui.miwallpaper.wallpaperservice.UniversalWallpaper$UniversalEngine", WallpaperProbe.sCl);
             Xp.hookAll("wall.video.visibility", ue, "onVisibilityChanged", chain -> {
                 Object r = chain.proceed();
-                noteVideoEngine(fieldOfType(chain.getThisObject(),
-                        "com.miui.miwallpaper.wallpaperservice.service.EngineService"));
+                Object self = chain.getThisObject();
+                boolean preview = (self instanceof android.service.wallpaper.WallpaperService.Engine)
+                        && ((android.service.wallpaper.WallpaperService.Engine) self).isPreview();
+                Object eng = fieldOfType(self,
+                        "com.miui.miwallpaper.wallpaperservice.service.EngineService");
+                WallpaperEngines.noteVisibleEngine(eng, preview);
+                if (!preview) noteVideoEngine(eng);
                 return r;
             });
             Xp.log(WallpaperProbe.TAG + "UniversalEngine.onVisibilityChanged hooked");
@@ -452,6 +465,7 @@ public final class VideoTakeover {
      */
     private static void noteVideoEngine(Object self) {
         if (self == null || self == sVideoEngine || self == sDesktopVideoEngine) return;
+        if (WallpaperEngines.isPreviewEngine(self)) return;
         String n = self.getClass().getName();
         // UniversalEngine holds its EngineService whatever kind it is, so onVisibilityChanged
         // reaches here with the still-image engines too. Only a video engine is one: a still
@@ -999,7 +1013,7 @@ public final class VideoTakeover {
             sPreSeekUntil = SystemClock.uptimeMillis() + FIRST_FRAME_TIMEOUT_MS;
             sPreSeekPos = savedPos;
         }
-        reloadThen(eng, gen, fp -> restorePosition(eng, gen, path, savedPos, savedAt, tell));
+        reloadThen(eng, gen, tell, fp -> restorePosition(eng, gen, path, savedPos, savedAt, tell));
     }
 
     // ------------------------------------------------------------------ the crash guard
@@ -1039,17 +1053,23 @@ public final class VideoTakeover {
             File broken = new File(ctx.getFilesDir(), TAKEOVER_BROKEN);
             File mark = new File(ctx.getFilesDir(), TAKEOVER_MARK);
             if (mark.exists()) {
-                String key = new String(WallpaperArt.readBytes(mark.getAbsolutePath()), "UTF-8").trim();
+                byte[] mb = WallpaperArt.readBytes(mark.getAbsolutePath());
                 mark.delete();
-                java.io.FileOutputStream out = new java.io.FileOutputStream(broken, true);
-                out.write((key + "\n").getBytes("UTF-8"));
-                out.close();
-                Xp.log(WallpaperProbe.TAG + "the last process died putting a cover video on " + key
-                        + " - that engine is not given one again by this build");
+                if (mb != null) {
+                    String key = new String(mb, "UTF-8").trim();
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(broken, true);
+                    out.write((key + "\n").getBytes("UTF-8"));
+                    out.close();
+                    Xp.log(WallpaperProbe.TAG + "the last process died putting a cover video on " + key
+                            + " - that engine is not given one again by this build");
+                }
             }
             if (broken.exists()) {
-                for (String line : new String(WallpaperArt.readBytes(broken.getAbsolutePath()), "UTF-8").split("\n")) {
-                    if (!line.trim().isEmpty()) sBrokenTakeovers.add(line.trim());
+                byte[] bb = WallpaperArt.readBytes(broken.getAbsolutePath());
+                if (bb != null) {
+                    for (String line : new String(bb, "UTF-8").split("\n")) {
+                        if (!line.trim().isEmpty()) sBrokenTakeovers.add(line.trim());
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -1095,6 +1115,11 @@ public final class VideoTakeover {
      * object, so the player is looked up afresh on every poll. A newer takeover abandons the wait.
      */
     private static void reloadThen(final Object eng, final int gen, final AfterReload then) {
+        reloadThen(eng, gen, true, then);
+    }
+
+    private static void reloadThen(final Object eng, final int gen, final boolean tellOnFail,
+                                   final AfterReload then) {
         Gen.post(() -> {
             if (gen != sTakeoverGen.get()) return;
             final Object before = lockPlayer(eng);
@@ -1102,7 +1127,7 @@ public final class VideoTakeover {
                 Xp.callMethod(eng, "onWallpaperUpdate", "video", isDesktopEngine(eng) ? 1 : 2);
             } catch (Throwable t) {
                 Xp.w(WallpaperProbe.TAG + "reload failed: " + t);
-                WallpaperProbe.tellSystemUi("videoreload", "the reload failed");
+                if (tellOnFail) WallpaperProbe.tellSystemUi("videoreload", "the reload failed");
                 return;
             }
             final long startedAt = SystemClock.uptimeMillis();

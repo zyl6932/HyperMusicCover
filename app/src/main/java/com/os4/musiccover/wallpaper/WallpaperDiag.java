@@ -140,11 +140,12 @@ public final class WallpaperDiag {
         StringBuilder sb = new StringBuilder("=== wallpaper self test ===");
         sb.append("\nwallpaper package: ").append(WallpaperEngines.wallpaperVersion());
         sb.append('\n').append(EngineNames.report());
-        sb.append("\nkeyguard engines: ").append(WallpaperProbe.sKeyguardEngines.size());
         synchronized (WallpaperProbe.sKeyguardEngines) {
-            for (int n = 0; n < WallpaperProbe.sKeyguardEngines.size(); n++) {
-                Object e = WallpaperProbe.sKeyguardEngines.get(n);
-                sb.append("\n  #").append(n + 1).append(' ').append(describeEngine(e))
+            sb.append("\nkeyguard engines: ").append(WallpaperProbe.sKeyguardEngines.size());
+            int n = 0;
+            for (Object e : WallpaperProbe.sKeyguardEngines) {
+                n++;
+                sb.append("\n  #").append(n).append(' ').append(describeEngine(e))
                         .append(e == WallpaperProbe.sKeyguardEngine ? "   <- the one being pushed to" : "");
             }
         }
@@ -152,9 +153,7 @@ public final class WallpaperDiag {
                 : describeEngine(WallpaperProbe.sDesktopEngine));
         sb.append("\nvideo engine: ").append(VideoTakeover.sVideoEngine == null ? "none"
                 : VideoTakeover.sVideoEngine.getClass().getSimpleName());
-        sb.append("\nframe request: ").append(WallpaperProbe.sFrameReq < 0 ? "none has answered yet"
-                : WallpaperEngines.FRAME_REQUESTS[WallpaperProbe.sFrameReq][0] + "() (candidate " + (WallpaperProbe.sFrameReq + 1) + " of "
-                        + WallpaperEngines.FRAME_REQUESTS.length + ")");
+        sb.append("\nframe request: ").append(WallpaperEngines.describeFrameRequest());
         Object eng = WallpaperProbe.sKeyguardEngine;
         if (eng != null) {
             sb.append("\n  (Z)V methods here: ").append(oneBooleanMethods(eng));
@@ -203,7 +202,15 @@ public final class WallpaperDiag {
         }
     }
 
+    private static final java.util.Set<String> sNoFrameReported =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    public static void resetDiagnostics() {
+        sNoFrameReported.clear();
+    }
+
     static void reportNoFrameRequest(Object eng) {
+        if (eng == null || !sNoFrameReported.add(eng.getClass().getName())) return;
         // Nothing to call, so say what this build DOES have: the methods taking one boolean are
         // the only candidates, and naming them is the whole of what re-deriving the name needs.
         Xp.log(WallpaperProbe.TAG + "reload: no frame request on " + eng.getClass().getSimpleName()

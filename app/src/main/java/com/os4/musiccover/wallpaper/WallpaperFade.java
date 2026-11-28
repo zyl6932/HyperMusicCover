@@ -156,12 +156,14 @@ public final class WallpaperFade {
         final Context ctx = WallpaperProbe.sCtx;
         if (ctx == null || from == null || to == null || from.isRecycled() || to.isRecycled()
                 || from.getWidth() != to.getWidth() || from.getHeight() != to.getHeight()) {
+            cancelAll();
             Xp.log(WallpaperProbe.TAG + "no fade: " + WallpaperProbe.describe(from) + " -> " + WallpaperProbe.describe(to));
             if (done != null) done.run();
             WallpaperEngines.reloadTexture();
             return;
         }
         if (WallpaperProbe.sSharedLock && WallpaperEngines.lockEngine() == null) {
+            cancelAll();
             // The desktop is on screen and the lock screen's picture is not on it: nothing to
             // fade. The cover is put on when the lock screen comes back - syncSharedLock().
             if (done != null) done.run();
@@ -171,6 +173,7 @@ public final class WallpaperFade {
             startGpuFade(from, to, done, durMs);
             return;
         }
+        cancelAll();
         if (fadeTooExpensive(from)) {
             if (done != null) done.run();
             WallpaperEngines.reloadTexture();
@@ -262,6 +265,21 @@ public final class WallpaperFade {
         WallpaperProbe.sFade = null;
         WallpaperProbe.sFadeInFlight = false;
         WallpaperProbe.sFrostSkipping = false;
+    }
+
+    /**
+     * Cancels both CPU and GPU fades in flight and clears the upload override so a subsequent
+     * non-fade reload cannot re-upload the old fade target.
+     */
+    public static void cancelAll() {
+        cancelFade();
+        GpuFade gf = WallpaperProbe.sGpuFade;
+        if (gf != null) {
+            gf.finished = true;
+            WallpaperProbe.sGpuFade = null;
+        }
+        WallpaperProbe.sUploadOverride = null;
+        boostForFade(false);
     }
 
     /**
@@ -401,6 +419,9 @@ public final class WallpaperFade {
                 f.t0 = old.armed ? SystemClock.uptimeMillis() : 0L;
                 WallpaperProbe.sUploadOverride = old.to;
                 WallpaperProbe.sGpuFade = f;
+                if (!old.armed) {
+                    WallpaperEngines.reloadEngine(WallpaperEngines.lockEngine(), true);
+                }
                 Xp.log(WallpaperProbe.TAG + "gpu fade reversed at alpha " + Math.round(a * 100f) / 100f
                         + " -> " + target);
             } else {
@@ -423,13 +444,16 @@ public final class WallpaperFade {
             public void doFrame(long frameTimeNanos) {
                 if (WallpaperProbe.sGpuFade != f) return;
                 if (SystemClock.uptimeMillis() - f.startedAt > f.durMs + GPU_FADE_GRACE_MS) {
-                    // The GL thread stopped drawing - the screen went off, most likely. End it
-                    // with a real reload: what is uploaded is the far end only for a fade that
-                    // lands on its underneath picture, not for one waiting on its swap.
+                    // The GL thread stopped drawing - the screen went off, or the cached frame
+                    // request did not reach preRender on this build. Fail over if 0 frames ran,
+                    // then land with a real reload.
                     WallpaperProbe.sLastFade = "TIMED OUT after " + f.frames + " frames (armed=" + f.armed
                             + ", swap=" + f.swapRequested + "/" + f.swapUploaded + ")";
                     Xp.log(WallpaperProbe.TAG + "gpu fade timed out after " + f.frames + " frames (armed="
                             + f.armed + ", swap=" + f.swapRequested + "/" + f.swapUploaded + ")");
+                    if (f.frames == 0 && !f.armed) {
+                        WallpaperEngines.onFadeTimedOutWithoutDraw(WallpaperEngines.lockEngine());
+                    }
                     finishGpuFade(f);
                     WallpaperEngines.reloadTexture();
                     return;
@@ -561,8 +585,8 @@ public final class WallpaperFade {
                     @Override
                     public void run() {
                         if (WallpaperProbe.sGpuFade != f) return;
-                        WallpaperProbe.sUploadOverride = f.dest;
                         f.swapRequested = true;
+                        WallpaperProbe.sUploadOverride = f.dest;
                         WallpaperEngines.reloadEngine(WallpaperEngines.lockEngine(), true);
                     }
                 });
@@ -657,23 +681,24 @@ public final class WallpaperFade {
             }
         }
 
-        GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_CONSTANT_ALPHA, GLES20.GL_ONE_MINUS_CONSTANT_ALPHA);
-        GLES20.glBlendColor(0f, 0f, 0f, alpha);
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        // A fresh fade (overlay 1 -> 0) over a motion cover fades the video's last frame out,
-        // not the old still - see WallpaperVideo.fadeOverlay.
-        int video = f.a0 >= 0.5f && f.a1 < 0.5f ? WallpaperVideo.fadeOverlay() : 0;
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, video != 0 ? video : WallpaperProbe.sGlTex);
-        Xp.callMethod(wp, "draw");
-
-        if (uDarken != -1) GLES20.glUniform1i(uDarken, darkUnder ? 1 : 0);
-
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, oemTex);
-        GLES20.glBlendFuncSeparate(fn[0], fn[1], fn[2], fn[3]);
-        GLES20.glBlendColor(sGlColor[0], sGlColor[1], sGlColor[2], sGlColor[3]);
-        if (!blend) GLES20.glDisable(GLES20.GL_BLEND);
-        f.frames++;
+        try {
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendFunc(GLES20.GL_CONSTANT_ALPHA, GLES20.GL_ONE_MINUS_CONSTANT_ALPHA);
+            GLES20.glBlendColor(0f, 0f, 0f, alpha);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            // A fresh fade (overlay 1 -> 0) over a motion cover fades the video's last frame out,
+            // not the old still - see WallpaperVideo.fadeOverlay.
+            int video = f.a0 >= 0.5f && f.a1 < 0.5f ? WallpaperVideo.fadeOverlay() : 0;
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, video != 0 ? video : WallpaperProbe.sGlTex);
+            Xp.callMethod(wp, "draw");
+            f.frames++;
+        } finally {
+            if (uDarken != -1) GLES20.glUniform1i(uDarken, darkUnder ? 1 : 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, oemTex);
+            GLES20.glBlendFuncSeparate(fn[0], fn[1], fn[2], fn[3]);
+            GLES20.glBlendColor(sGlColor[0], sGlColor[1], sGlColor[2], sGlColor[3]);
+            if (!blend) GLES20.glDisable(GLES20.GL_BLEND);
+        }
     }
 
     /**

@@ -180,15 +180,16 @@ public class WallpaperProbe {
     public static volatile Object sKeyguardEngine;
 
     /**
-     * Every keyguard engine built, newest last.
-     *
-     * A foldable builds one engine per screen, and sKeyguardEngine above holds whichever was
-     * constructed last - so on those the cover can be pushed at a screen the user is not looking
-     * at, with nothing in the log to say so. Kept as a list first and picked between second,
-     * because which one is right is exactly the question the port has to answer.
+     * Every live keyguard engine seen, held weakly so destroyed engines are reclaimed.
      */
-    public static final java.util.List<Object> sKeyguardEngines =
-            java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+    public static final java.util.Set<Object> sKeyguardEngines =
+            java.util.Collections.synchronizedSet(
+                    java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    /** Editor/preview engines that must never replace the live keyguard/desktop engine refs. */
+    public static final java.util.Set<Object> sPreviewEngines =
+            java.util.Collections.synchronizedSet(
+                    java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
 
     /** Renderer class names already reported by the diagnostic above; one line each. */
     private static final java.util.Set<String> sUploadNames =
@@ -248,8 +249,9 @@ public class WallpaperProbe {
     /** When the last shade-state message arrived, so a lost one cannot strand the wallpaper. */
     public static volatile long sShadeAt;
 
-    /** The composed cover, fitted to the desktop texture, and the size it was fitted for. */
+    /** The composed cover, fitted to the desktop texture, and the art + size it was fitted for. */
     public static volatile Bitmap sShadeFitted;
+    public static volatile Bitmap sShadeFitArt;
     public static volatile String sShadeFitOf;
 
     private static final String CLS_KEYGUARD_ENGINE =
@@ -906,6 +908,7 @@ public class WallpaperProbe {
                     "com.miui.miwallpaper.container.openGL.KeyguardAnimImageWallpaperRenderer",
                     sCl);
             Xp.hookAll("wall.texture.bitmap", kg, "getBitmap", chain -> {
+                if (sReportedW <= 0 && !sTexFit) return chain.proceed();
                 // Not size-checked here on purpose: getBitmap is the SOURCE, and what the
                 // texture ends up being is decided by the lambda above, which does check.
                 Bitmap ov = sUploadOverride;
@@ -969,13 +972,15 @@ public class WallpaperProbe {
             Class<?> eng = Xp.findClass(CLS_KEYGUARD_ENGINE, sCl);
             Xp.hookAllConstructors("wall.engine.keyguard_ctor", eng, chain -> {
                 Object result = chain.proceed();
-                sKeyguardEngine = chain.getThisObject();
+                Object self = chain.getThisObject();
+                if (WallpaperEngines.isPreviewEngine(self)) return result;
+                sKeyguardEngine = self;
                 // Read the obfuscated member names off this instance before anything reaches for
                 // them. A foldable builds one engine per screen, so this also runs more than once
                 // there - resolve() is per engine class and returns at once after the first.
-                EngineNames.resolve(sKeyguardEngine);
-                WallpaperEngines.noteEngineInstance(sKeyguardEngine);
-                Xp.log(TAG + "keyguard engine captured: " + sKeyguardEngine);
+                EngineNames.resolve(self);
+                WallpaperEngines.noteEngineInstance(self);
+                Xp.log(TAG + "keyguard engine captured: " + self);
                 // From here the lock screen has an image engine, so this is the first moment a
                 // cover has somewhere to go - and by now the receiver above is up, which is what
                 // the pushes that went missing did not have.
@@ -1003,6 +1008,7 @@ public class WallpaperProbe {
                 Xp.hookAllConstructors("wall.engine.base_ctor", base, chain -> {
                     Object result = chain.proceed();
                     Object self = chain.getThisObject();
+                    if (WallpaperEngines.isPreviewEngine(self)) return result;
                     String n = self.getClass().getName();
                     if (sEngineNames.add(n)) Xp.log(TAG + "engine instance: " + n);
                     if (n.contains("Desktop")) {
@@ -1027,12 +1033,14 @@ public class WallpaperProbe {
             int n = 0;
             for (Method m : de.getDeclaredMethods()) {
                 final boolean show = m.getName().equals("showKeyguardWallpaper");
-                if (!show && !m.getName().equals("hideKeyguardWallpaper")) continue;
-                if (Modifier.isAbstract(m.getModifiers())) continue;
-                // Only the (boolean, int) pair: the controller sends it to every engine together
-                // with its setKeyguardLocked. The no-argument hide is something else - sent from
-                // the screen-on and unlock animations with the lock screen still up.
-                if (m.getParameterCount() != 2) continue;
+                final boolean hideLegacy = m.getName().equals("hideKeyguardWallpaper")
+                        && m.getParameterCount() == 2;
+                final boolean hideUnlock = EngineNames.isUnlockHideKeyguard(m);
+                if (!(show && m.getParameterCount() == 2) && !hideLegacy && !hideUnlock) continue;
+                int mod = m.getModifiers();
+                if (Modifier.isAbstract(mod) || Modifier.isStatic(mod) || Modifier.isNative(mod)) {
+                    continue;
+                }
                 Xp.hook("wall.desktop.keyguard_show", m, chain -> {
                     Object r = chain.proceed();
                     if (sSharedLock) WallpaperEngines.onDesktopKeyguard(show);
@@ -1154,7 +1162,8 @@ public class WallpaperProbe {
         try {
             Class<?> glw = Xp.findClass("com.miui.miwallpaper.opengl.ImageGLWallpaper", sCl);
             Xp.hookAll("wall.render.gl_draw", glw, "draw", chain -> {
-                if (sKeyguardDrawing) WallpaperEngines.applyKeepDim();
+                if (sKeyguardDrawing) WallpaperEngines.applyKeepDim(true);
+                else if (sSharedLock) WallpaperEngines.applyKeepDim(false);
                 return chain.proceed();
             });
             Xp.log(TAG + "keep-dim uniform hooked");
@@ -1176,7 +1185,16 @@ public class WallpaperProbe {
                 return result;
             });
         } catch (Throwable t) {
-            Xp.w(TAG + "application hook failed (a cold start still registers): " + t);
+            Xp.w(TAG + "application hook failed; falling back to ActivityThread.currentApplication: " + t);
+            Gen.post(() -> {
+                if (sRegistered) return;
+                try {
+                    Class<?> at = Class.forName("android.app.ActivityThread");
+                    Object app = at.getMethod("currentApplication").invoke(null);
+                    if (app instanceof Context) register((Context) app);
+                } catch (Throwable ignored) {
+                }
+            });
         }
         // What was registered before this point (the log-level preference listener, from
         // Xp.attach) is install-time, like SystemUI's: a dry run must put it back, not sweep it.
@@ -1284,6 +1302,28 @@ public class WallpaperProbe {
      * this has to be a copy - and the fingerprint is what stops it being copied again on every
      * reload that happens while cover mode is off.
      */
+    /**
+     * Returns sOrig fitted to the current texture dimensions (sReportedW x sReportedH).
+     * When sOrig was captured on cold start before onSurfaceChanged populated mSurfaceSize,
+     * its dimensions reflect the raw wallpaper file rather than the sTexFit surface size;
+     * re-fitting here prevents entry/exit crossfades from aborting on size mismatch.
+     */
+    private static Bitmap origForTexture() {
+        Bitmap orig = sOrig;
+        if (orig == null || orig.isRecycled()) return null;
+        int w = sReportedW, h = sReportedH;
+        if (w <= 0 || h <= 0) return orig;
+        if (orig.getWidth() == w && orig.getHeight() == h) return orig;
+        try {
+            Bitmap fitted = WallpaperArt.centerCrop(orig, w, h);
+            if (sTexFit && !EngineNames.isMultiDisplay()) sOrig = fitted;
+            return fitted;
+        } catch (Throwable t) {
+            Xp.w(TAG + "could not fit lock wallpaper to " + w + "x" + h + ": " + t);
+            return orig;
+        }
+    }
+
     public static void rememberOriginal(Bitmap b) {
         if (b == null || b.isRecycled()) return;
         try {
@@ -1391,7 +1431,11 @@ public class WallpaperProbe {
                         VideoTakeover.sVideoFade = i.getBooleanExtra("vfade", VideoTakeover.sVideoFade);
                         // Whatever arrives now is newer than a composition still in progress,
                         // which would otherwise land after it and put an older cover back.
-                        if (!i.hasExtra("src")) sSrcSeq++;
+                        // A prekey-only tap hint increments sSrcSeq only when applyKept hits, so
+                        // a cache miss never cancels the real source push behind it.
+                        boolean isOff = i.getBooleanExtra("off", false);
+                        boolean isPrekeyOnly = !isOff && i.hasExtra("prekey") && !i.hasExtra("src");
+                        if (!i.hasExtra("src") && !isPrekeyOnly) sSrcSeq++;
                         sArtSeq++;
                         sMsgSeq++;
                         // What the lyrics want of THIS cover. See applyArt(), which is where it
@@ -1418,14 +1462,19 @@ public class WallpaperProbe {
                             sTmRead = sTmComposed = sTmFrosted = sTmMain = sTmUploaded = 0L;
                             sTmKind = i.hasExtra("src") ? "source" : "jpeg";
                         }
-                        if (i.getBooleanExtra("off", false)) {
+                        if (isOff) {
                             // A live wallpaper has no texture to fade back to - the way back
                             // is handing the surface to its player again.
                             if (VideoTakeover.videoPath()) {
+                                WallpaperFade.cancelAll();
                                 sCurrentArtChecksum = 0;
                                 sArt = null;
                                 sFitted = null;
                                 sFittedOf = null;
+                                sShadeFitted = null;
+                                sShadeFitArt = null;
+                                sShadeFitOf = null;
+                                sLeaveAt = 0L;
                                 sLyricBlur = false;
                                 sLyricBlurWant = false;
                                 WallpaperArt.dropFrosted();
@@ -1437,7 +1486,7 @@ public class WallpaperProbe {
                             }
                             WallpaperArt.composedLater();
                             Bitmap from = fittedArt();
-                            Bitmap to = sOrig;
+                            Bitmap to = origForTexture();
                             // The look this fade belongs to, read before it starts. Anything
                             // arriving while it runs - a tap back into cover mode, the next
                             // track, a lyric switch - describes the look coming back, and this
@@ -1478,22 +1527,33 @@ public class WallpaperProbe {
                                         sArt = null;
                                         sFitted = null;
                                         sFittedOf = null;
+                                        sShadeFitted = null;
+                                        sShadeFitArt = null;
+                                        sShadeFitOf = null;
                                         CoverStore.clear(cc);
                                         Xp.log(TAG + "art cleared");
                                     }
                                 });
                                 return;
                             }
+                            WallpaperFade.cancelAll();
                             sCurrentArtChecksum = 0;
                             sArt = null;
+                            sFitted = null;
+                            sFittedOf = null;
+                            sShadeFitted = null;
+                            sShadeFitArt = null;
+                            sShadeFitOf = null;
+                            sLeaveAt = 0L;
                             if (blurStillMine) {
                                 sLyricBlur = false;
                                 sLyricBlurWant = false;
                                 WallpaperArt.dropFrosted();
                             }
                             CoverStore.clear(c);
+                            if (sSharedLock) WallpaperEngines.syncSharedLock();
                             Xp.log(TAG + "art cleared");
-                        } else if (i.hasExtra("prekey") && !i.hasExtra("src")) {
+                        } else if (isPrekeyOnly) {
                             WallpaperArt.applyKept(i.getStringExtra("prekey"), reload, fade);
                             return;
                         } else if (i.hasExtra("src")) {
@@ -1548,6 +1608,7 @@ public class WallpaperProbe {
                                 Xp.w(TAG + "art decode failed (jpg="
                                         + (jpg == null ? "null" : jpg.length + "B")
                                         + " file=" + file + ")");
+                                return;
                             } else {
                                 applyArt(b, reload, fade);
                                 // Show it first, write it to disk afterwards: the file only
@@ -1557,7 +1618,7 @@ public class WallpaperProbe {
                                 return;
                             }
                         }
-                        if (reload) WallpaperEngines.reloadTexture();
+                        if (reload && !sSharedLock) WallpaperEngines.reloadTexture();
                     } else if ("shadeart".equals(op)) {
                         // The notification shade went up or came down. Swapping the DESKTOP
                         // texture is what puts the cover where the cards' glass samples, which is
@@ -1847,7 +1908,9 @@ public class WallpaperProbe {
         sShadeOn = boolAt(f, S_SHADE, sShadeOn);
         sShadeAt = longAt(f, S_SHADE_AT, sShadeAt);
         VideoTakeover.sLockIsVideo = f[S_LOCK_VIDEO] instanceof Boolean ? (Boolean) f[S_LOCK_VIDEO] : null;
-        sFrameReq = intAt(f, S_FRAME_REQ, sFrameReq);
+        // Always re-resolve the frame-request candidate table in the new generation rather than
+        // adopting a raw candidate index across builds.
+        WallpaperEngines.resetFrameRequestCache();
         synchronized (KEEP_LOCK) {
             sKeepDim = floatAt(f, S_KEEP_DIM, sKeepDim);
             sKeepFrom = floatAt(f, S_KEEP_FROM, sKeepFrom);
@@ -1895,6 +1958,7 @@ public class WallpaperProbe {
      */
     public static void adoptMain(Context ctx) {
         if (ctx != null) sCtx = ctx.getApplicationContext();
+        if (sKeyguardEngine != null) sKeyguardEngines.add(sKeyguardEngine);
         Object eng = sKeyguardEngine != null ? sKeyguardEngine : sDesktopEngine;
         if (eng != null) {
             try {
@@ -1938,6 +2002,7 @@ public class WallpaperProbe {
             sScreenArtOf = null;
         }
         sShadeFitted = null;
+        sShadeFitArt = null;
         sShadeFitOf = null;
         // The two fade buffers are screen-sized each; the check section has already said no
         // fade is running, so nothing is reading them.
@@ -1945,6 +2010,12 @@ public class WallpaperProbe {
         sFadeBuf2 = null;
         sKeptShown = null;
         VideoTakeover.sFadeFrom = null;
+        sKeyguardEngines.clear();
+        sPreviewEngines.clear();
+        WallpaperArt.resetWorker();
+        VideoTakeover.resetWorker();
+        WallpaperEngines.resetFrameRequestCache();
+        WallpaperDiag.resetDiagnostics();
         Xp.log(TAG + "retired: cover handed over, caches let go");
     }
 
@@ -2034,7 +2105,7 @@ public class WallpaperProbe {
                 trackChange = false;
             }
         }
-        if (from == null) from = sOrig;
+        if (from == null) from = origForTexture();
         // On a live lock wallpaper the cover that is on screen is the art
         // this process already holds, whether or not it could be "fitted"
         // - the fitter knows a still wallpaper's texture size, and a video
@@ -2056,15 +2127,23 @@ public class WallpaperProbe {
         sAsks = 0;
         sFitted = null;
         sFittedOf = null;
+        sShadeFitted = null;
+        sShadeFitArt = null;
+        sShadeFitOf = null;
         // Scale here, not on the GL thread - on the still path. A live wallpaper's cover is built
         // by the video worker from sArt, and this was a full-screen frosting on the main thread
         // (110-140ms) in front of it on every entry under the lyrics, for a picture nothing read.
         Bitmap to = VideoTakeover.videoPath() ? null : fittedArt();
         Xp.log(TAG + "art set " + describe(b));
-        if (VideoTakeover.videoPath()) VideoTakeover.videoWindowTakeover(false);
-        else if (fade && from != null && to != null) {
+        if (VideoTakeover.videoPath()) {
+            WallpaperFade.cancelAll();
+            VideoTakeover.videoWindowTakeover(false);
+        } else if (fade && from != null && to != null) {
             WallpaperFade.startFade(from, to, null, trackChange ? sTrackFadeMs : sFadeMs);
-        } else if (reload) WallpaperEngines.reloadTexture();
+        } else {
+            WallpaperFade.cancelAll();
+            if (reload) WallpaperEngines.reloadTexture();
+        }
         tellArtShown();
     }
 
