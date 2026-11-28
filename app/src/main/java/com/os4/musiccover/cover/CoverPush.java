@@ -1537,9 +1537,7 @@ public final class CoverPush {
             Main.worker().postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    // Only a held leave is dropped: an unheld one goes as it always did, and the
-                    // quick toggles without a page keep the path they were tuned on.
-                    if (held && gen != Main.sPushGen) {
+                    if (gen != Main.sPushGen && (held || Main.sCoverMode)) {
                         Xp.log(Main.TAG + "pushart off superseded, the cover stays");
                         return;
                     }
@@ -1549,26 +1547,26 @@ public final class CoverPush {
             }, hold);
             return;
         }
-        // Checked before every push rather than once per process. The user can send the
-        // wallpaper back to "follow home" at any moment - from Settings, a theme, the wallpaper
-        // carousel - and that silently removes the keyguard renderer this whole thing hangs off.
-        // A cached "already fine" would mean the module never noticed and the user had to go
-        // press a repair button, which is exactly what should not be necessary.
-        Main.worker().post(new Runnable() {
-            @Override
-            public void run() {
-                // Timed because it is the first thing on this worker and the artwork read is
-                // queued behind it: whatever it costs, the track change pays before it starts.
-                long t = android.os.SystemClock.uptimeMillis();
-                android.os.Trace.beginSection("MC push.ensureLock");
-                try {
-                    ensureLockWallpaper(ctx);
-                } finally {
-                    android.os.Trace.endSection();
+        // Checked before every push rather than once per process. Skip in KEEP mode: KEEP never
+        // replaces the lock wallpaper texture and must not split a synced wallpaper or destroy
+        // its depth cutout by writing FLAG_LOCK.
+        if (!Main.keepsWallpaper()) {
+            Main.worker().post(new Runnable() {
+                @Override
+                public void run() {
+                    // Timed because it is the first thing on this worker and the artwork read is
+                    // queued behind it: whatever it costs, the track change pays before it starts.
+                    long t = android.os.SystemClock.uptimeMillis();
+                    android.os.Trace.beginSection("MC push.ensureLock");
+                    try {
+                        ensureLockWallpaper(ctx);
+                    } finally {
+                        android.os.Trace.endSection();
+                    }
+                    Main.sCtCheckMs = android.os.SystemClock.uptimeMillis() - t;
                 }
-                Main.sCtCheckMs = android.os.SystemClock.uptimeMillis() - t;
-            }
-        });
+            });
+        }
         // Not a track change (a bias tweak, a manual pushart): take whatever is there now.
         tryPushArt(ctx, fresh ? 0 : ART_TRIES - 1, fresh, gen);
     }
@@ -1813,7 +1811,8 @@ public final class CoverPush {
                     + "copy of the home wallpaper.");
         }
         try {
-            Bitmap home = homeWallpaper(wm);
+            boolean[] owned = new boolean[1];
+            Bitmap home = homeWallpaper(wm, owned);
             if (home == null) {
                 Xp.log(Main.TAG + "no home wallpaper bitmap to copy");
                 return false;
@@ -1826,7 +1825,7 @@ public final class CoverPush {
                     ? home : centerCrop(home, Main.sScreenW, Main.sScreenH);
             wm.setBitmap(fitted, null, true, android.app.WallpaperManager.FLAG_LOCK);
             if (fitted != home) fitted.recycle();
-            home.recycle();
+            if (owned[0]) home.recycle();
             Xp.log(Main.TAG + "lock wallpaper set at " + Main.sScreenW + "x" + Main.sScreenH
                     + "; the keyguard engine will be rebuilt");
             wallpaperDiag(ctx, wm, "after copying home into lock");
@@ -2318,7 +2317,8 @@ public final class CoverPush {
     // READ_WALLPAPER_INTERNAL. This APK neither has nor needs them - it is a library
     // for someone else's process, and lint has no way to know that.
     @SuppressLint("MissingPermission")
-    private static Bitmap homeWallpaper(android.app.WallpaperManager wm) {
+    private static Bitmap homeWallpaper(android.app.WallpaperManager wm, boolean[] owned) {
+        owned[0] = false;
         try {
             android.os.ParcelFileDescriptor sys =
                     wm.getWallpaperFile(android.app.WallpaperManager.FLAG_SYSTEM);
@@ -2329,7 +2329,9 @@ public final class CoverPush {
                     android.graphics.BitmapFactory.Options o =
                             new android.graphics.BitmapFactory.Options();
                     o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                    return android.graphics.BitmapFactory.decodeStream(in, null, o);
+                    Bitmap decoded = android.graphics.BitmapFactory.decodeStream(in, null, o);
+                    if (decoded != null) owned[0] = true;
+                    return decoded;
                 } finally {
                     try {
                         in.close();
@@ -2341,6 +2343,7 @@ public final class CoverPush {
             Xp.w(Main.TAG + "reading the home wallpaper file failed: " + t);
         }
         // A live or default home wallpaper has no file; render whatever is showing instead.
+        // Borrowed from WallpaperManager's cache: caller must not recycle it.
         try {
             Drawable d = wm.getDrawable();
             if (d instanceof BitmapDrawable) return ((BitmapDrawable) d).getBitmap();

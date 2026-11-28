@@ -27,38 +27,29 @@ public final class WallpaperEngines {
 
     /** The pump's own frame request, on the main thread. */
     private static final long KEEP_PUMP_MS = 24L;
-    /** The program `uKeepDim` was last resolved on, and its location (-1: not in this one). */
+    /** The program and EGL context `uKeepDim` was last resolved on, and its location (-1: absent). */
+    private static final Object KEEP_DIM_GL_LOCK = new Object();
     private static int sKeepDimProgram;
+    private static android.opengl.EGLContext sKeepDimCtx;
     private static int sKeepDimLoc = -1;
-    private static final int[] sCurProgram = new int[1];
 
-    /**
-     * The ways to ask the engine to run its preRender step, and the arguments it takes there.
-     *
-     * Ordered newest-name-first. The names are R8-obfuscated (OS4.0.0.35: u, b, T) and a build
-     * that renamed one used to take the whole reload down with it - the log below is what that
-     * looked like, and what it cost is in Handoff 27.
-     */
-    static final Object[][] FRAME_REQUESTS = {
-            {"T", Boolean.FALSE},
-            // OS4.0.0.17's name for the same method, read off its bytecode rather than inferred
-            // from the log: there ImageEngineImpl.M(Z) and U(Z) stand where 0.35 has L(Z) and
-            // T(Z). M and L are instruction-for-instruction identical, and U and T both open on
-            // `iget-boolean h:Z; if-eqz; iget-object t:HashMap; s()` - the post-a-frame path.
-            // What settles the pairing is the rest of that set: changeScrollWithScreen and g
-            // kept their names across both builds, and those are what align the two lists.
-            {"U", Boolean.FALSE},
-            // 8.0.8-flip-q18's name, off its bytecode: ImageEngineImpl.Z(Z) opens on
-            // `iget-boolean s:Z; if-eqz -> return; iget-object k:Handler; Handler.post(Runnable)`,
-            // which is the same post-a-frame shape as T/U above with the fields renamed (that
-            // build's guard is s where 7.0.7's is h). The sibling V(Z) is 563 code units of
-            // surface work and is NOT this - it is the one to avoid calling by accident.
-            {"Z", Boolean.FALSE},
-            // The OEM's own showKeyguardWallpaper(ZI)/hideKeyguardWallpaper(ZI) take a boolean
-            // and an int, so a build that widened the frame request the same way is worth one
-            // more try. 0 is the no-animation value everywhere these appear.
-            {"T", Boolean.FALSE, Integer.valueOf(0)},
-    };
+    /** Cached architecture-aware frame-request candidates keyed on declaring base class. */
+    private static final Object FRAME_REQ_LOCK = new Object();
+    private static Class<?> sFrameReqClass;
+    private static long sFrameReqVersion = -1L;
+    private static java.util.List<EngineNames.FrameRequestCandidate> sFrameReqCandidates =
+            java.util.Collections.emptyList();
+    private static final java.util.Set<Integer> sRejectedFrameReqs = new java.util.HashSet<>();
+
+    public static void resetFrameRequestCache() {
+        synchronized (FRAME_REQ_LOCK) {
+            sFrameReqClass = null;
+            sFrameReqVersion = -1L;
+            sFrameReqCandidates = java.util.Collections.emptyList();
+            sRejectedFrameReqs.clear();
+            WallpaperProbe.sFrameReq = -1;
+        }
+    }
 
     /**
      * Re-runs the DESKTOP renderer's own surface-created path, the same way reloadTexture() does
@@ -211,9 +202,78 @@ public final class WallpaperEngines {
      * way that can be relied on, so they are reported rather than interpreted.
      */
     public static void noteEngineInstance(Object eng) {
+        if (eng == null || isPreviewEngine(eng)) return;
+        int size;
+        synchronized (WallpaperProbe.sKeyguardEngines) {
+            WallpaperProbe.sKeyguardEngines.add(eng);
+            size = WallpaperProbe.sKeyguardEngines.size();
+        }
+        Xp.log(WallpaperProbe.TAG + "keyguard engine #" + size + ": " + WallpaperDiag.describeEngine(eng));
+    }
+
+    /**
+     * Checks whether an engine instance belongs to a Lockscreen/Wallpaper Editor preview.
+     * Preview engines are destroyed when the editor closes and must never overwrite the live
+     * keyguard/desktop engine references.
+     */
+    public static boolean isPreviewEngine(Object eng) {
+        if (eng == null) return false;
+        if (WallpaperProbe.sPreviewEngines.contains(eng)) return true;
+        try {
+            for (Class<?> k = eng.getClass(); k != null && k != Object.class; k = k.getSuperclass()) {
+                for (java.lang.reflect.Field f : k.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    Object v = f.get(eng);
+                    if (v instanceof android.service.wallpaper.WallpaperService.Engine) {
+                        if (((android.service.wallpaper.WallpaperService.Engine) v).isPreview()) {
+                            WallpaperProbe.sPreviewEngines.add(eng);
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /**
+     * Captures live still-image engines from UniversalEngine.onVisibilityChanged (which ART
+     * cannot inline, unlike small engine constructors) while filtering out editor previews.
+     */
+    public static void noteVisibleEngine(Object eng, boolean preview) {
         if (eng == null) return;
-        if (!WallpaperProbe.sKeyguardEngines.contains(eng)) WallpaperProbe.sKeyguardEngines.add(eng);
-        Xp.log(WallpaperProbe.TAG + "keyguard engine #" + WallpaperProbe.sKeyguardEngines.size() + ": " + WallpaperDiag.describeEngine(eng));
+        if (preview) {
+            WallpaperProbe.sPreviewEngines.add(eng);
+            synchronized (WallpaperProbe.sKeyguardEngines) {
+                WallpaperProbe.sKeyguardEngines.remove(eng);
+                if (WallpaperProbe.sKeyguardEngine == eng) {
+                    Object fallback = null;
+                    for (Object candidate : WallpaperProbe.sKeyguardEngines) {
+                        if (candidate != null && candidate != eng
+                                && !WallpaperProbe.sPreviewEngines.contains(candidate)) {
+                            fallback = candidate;
+                        }
+                    }
+                    WallpaperProbe.sKeyguardEngine = fallback;
+                }
+            }
+            if (WallpaperProbe.sDesktopEngine == eng) WallpaperProbe.sDesktopEngine = null;
+            return;
+        }
+        String n = eng.getClass().getName();
+        if (n.contains("Video")) return;
+        if (n.contains("Keyguard") && n.contains("ImageEngine")) {
+            boolean changed = WallpaperProbe.sKeyguardEngine != eng;
+            WallpaperProbe.sKeyguardEngine = eng;
+            EngineNames.resolve(eng);
+            if (changed) noteEngineInstance(eng);
+        } else if (n.contains("Desktop") && n.contains("ImageEngine")) {
+            WallpaperProbe.sDesktopEngine = eng;
+            if (WallpaperProbe.sKeyguardEngine == null) EngineNames.resolve(eng);
+        }
     }
 
     /** The wallpaper app's own version, which is what a report has to be read against. */
@@ -223,10 +283,29 @@ public final class WallpaperEngines {
             if (c == null) return "unknown (no context)";
             android.content.pm.PackageInfo pi =
                     c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
-            return pi.packageName + " " + pi.versionName + " (" + pi.versionCode + ")";
+            return pi.packageName + " " + pi.versionName + " (" + pi.getLongVersionCode() + ")";
         } catch (Throwable t) {
             return "unknown: " + t;
         }
+    }
+
+    static long wallpaperVersionCode() {
+        try {
+            Context c = WallpaperProbe.sCtx;
+            if (c == null) return 0L;
+            android.content.pm.PackageInfo pi =
+                    c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            return pi.getLongVersionCode();
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    static String describeFrameRequest() {
+        java.util.List<EngineNames.FrameRequestCandidate> list = sFrameReqCandidates;
+        int idx = WallpaperProbe.sFrameReq;
+        if (idx < 0 || idx >= list.size()) return "none has answered yet";
+        return list.get(idx).signature() + " (candidate " + (idx + 1) + " of " + list.size() + ")";
     }
 
     static void reloadEngine(Object eng) {
@@ -234,43 +313,30 @@ public final class WallpaperEngines {
     }
 
     /**
-     * keepAlive asks for the frame with T(true). Read off OS4.0.0.35: the boolean is what
-     * ImageEngineImpl.L() hands its post-render step, and false runs finishRendering() on the
-     * spot - the EGL surface and context are destroyed after the frame - where true defers that
-     * by a second. So a run of frames wants true: with false every one of them pays for a new
-     * context, and U() treats a new context as a new surface and re-uploads everything.
+     * keepAlive asks for the frame with the teardown-deferral flag set. Across both single-display
+     * (7.0.7–7.2.2) and multi-display Fold/Flip (8.0.7–8.2.9.1) builds, false runs
+     * finishRendering() on the spot (destroying the EGL surface/context after every frame) whereas
+     * true defers teardown by 1000ms.
      */
     static void reloadEngine(Object eng, boolean keepAlive) {
         if (eng == null) return;
-        // No call to u() by name any more. On MiWallpaper 7.1.3 (OS4.0.6.0) u() is
-        // EngineService.setNeedRedraw - the OEM logs "setNeedRedraw true" before calling it on an
-        // orientation change - and its whole body is `b = true`: the same pending-surface flag set
-        // just below, from a name EngineNames has checked is a boolean. Called blind it only
-        // repeated that here, and on a build where the obfuscated names move (as the class comment
-        // of EngineNames records for 8.0.8-flip) it would call whatever else is named u. It cannot
-        // be found by shape instead: the interface has several other no-argument void methods.
-        //
-        // Resolved, never assumed. On the multi-display build this flag is called `w`, and the
-        // name `b` that it has on 7.0.7 belongs there to an int holding `which` - so writing `b`
-        // blind is not a miss, it is a write onto the engine's own lock-or-desktop identity.
-        // EngineNames only hands back a name it has confirmed is a boolean.
-        String flag = EngineNames.pendingFlag;
-        if (flag == null) {
+        EngineNames.resolve(eng);
+        java.lang.reflect.Field flagField = EngineNames.pendingFlagField;
+        if (flagField == null) {
             Xp.log(WallpaperProbe.TAG + "reload: no pending-surface flag resolved; the frame will redraw what is "
                     + "uploaded instead of re-reading it. " + EngineNames.report());
         } else {
             try {
-                Xp.setBooleanField(eng, flag, true);
+                flagField.setBoolean(eng, true);
             } catch (Throwable t) {
-                Xp.w(WallpaperProbe.TAG + "reload: the pending-surface field '" + flag + "' failed: " + t);
+                Xp.w(WallpaperProbe.TAG + "reload: the pending-surface field '"
+                        + EngineNames.pendingFlag + "' failed: " + t);
             }
         }
         if (frameRequest(eng, keepAlive)) {
-            // Not per frame: a fade asks for a reload every frame, and this log goes through
-            // LSPosed's binder and file on each one.
             if (!keepAlive) {
                 Xp.log(WallpaperProbe.TAG + "reload requested on " + eng.getClass().getSimpleName()
-                        + " via " + FRAME_REQUESTS[WallpaperProbe.sFrameReq][0] + "()");
+                        + " via " + describeFrameRequest());
             }
             return;
         }
@@ -339,32 +405,42 @@ public final class WallpaperEngines {
      * transitions, and asking the driver for the location every frame would be a call per
      * frame for a value that only moves during a transition.
      */
-    public static void applyKeepDim() {
-        synchronized (WallpaperProbe.KEEP_LOCK) {
-            if (WallpaperProbe.sKeepAt != 0L) {
-                float t = WallpaperProbe.sKeepDurMs <= 0 ? 1f
-                        : Math.min(1f, (android.os.SystemClock.uptimeMillis() - WallpaperProbe.sKeepAt)
-                        / (float) WallpaperProbe.sKeepDurMs);
-                float e = t * t * (3f - 2f * t);
-                WallpaperProbe.sKeepDim = WallpaperProbe.sKeepFrom + (WallpaperProbe.sKeepTo - WallpaperProbe.sKeepFrom) * e;
-                if (t >= 1f) {
-                    WallpaperProbe.sKeepDim = WallpaperProbe.sKeepTo;
-                    WallpaperProbe.sKeepFrom = WallpaperProbe.sKeepTo;
-                    WallpaperProbe.sKeepAt = 0L;
+    public static void applyKeepDim(boolean keyguardDrawing) {
+        float value = 0f;
+        if (keyguardDrawing) {
+            synchronized (WallpaperProbe.KEEP_LOCK) {
+                if (WallpaperProbe.sKeepAt != 0L) {
+                    float t = WallpaperProbe.sKeepDurMs <= 0 ? 1f
+                            : Math.min(1f, (android.os.SystemClock.uptimeMillis() - WallpaperProbe.sKeepAt)
+                            / (float) WallpaperProbe.sKeepDurMs);
+                    float e = t * t * (3f - 2f * t);
+                    WallpaperProbe.sKeepDim = WallpaperProbe.sKeepFrom + (WallpaperProbe.sKeepTo - WallpaperProbe.sKeepFrom) * e;
+                    if (t >= 1f) {
+                        WallpaperProbe.sKeepDim = WallpaperProbe.sKeepTo;
+                        WallpaperProbe.sKeepFrom = WallpaperProbe.sKeepTo;
+                        WallpaperProbe.sKeepAt = 0L;
+                    }
                 }
+                noteKeepDrawLocked();
+                value = WallpaperProbe.sKeepDim;
             }
-            noteKeepDrawLocked();
         }
-        android.opengl.GLES20.glGetIntegerv(android.opengl.GLES20.GL_CURRENT_PROGRAM,
-                sCurProgram, 0);
-        final int prog = sCurProgram[0];
-        if (prog != sKeepDimProgram) {
-            sKeepDimProgram = prog;
-            sKeepDimLoc = prog == 0 ? -1
-                    : android.opengl.GLES20.glGetUniformLocation(prog, "uKeepDim");
+        final int[] curProg = new int[1];
+        android.opengl.GLES20.glGetIntegerv(android.opengl.GLES20.GL_CURRENT_PROGRAM, curProg, 0);
+        final int prog = curProg[0];
+        final android.opengl.EGLContext ctx = android.opengl.EGL14.eglGetCurrentContext();
+        final int loc;
+        synchronized (KEEP_DIM_GL_LOCK) {
+            if (prog != sKeepDimProgram || !java.util.Objects.equals(ctx, sKeepDimCtx)) {
+                sKeepDimProgram = prog;
+                sKeepDimCtx = ctx;
+                sKeepDimLoc = prog == 0 ? -1
+                        : android.opengl.GLES20.glGetUniformLocation(prog, "uKeepDim");
+            }
+            loc = sKeepDimLoc;
         }
-        if (sKeepDimLoc >= 0) {
-            android.opengl.GLES20.glUniform1f(sKeepDimLoc, WallpaperProbe.sKeepDim);
+        if (loc >= 0) {
+            android.opengl.GLES20.glUniform1f(loc, value);
         }
     }
 
@@ -387,20 +463,23 @@ public final class WallpaperEngines {
         @Override
         public void run() {
             boolean live;
+            boolean snapped = false;
             synchronized (WallpaperProbe.KEEP_LOCK) {
                 live = WallpaperProbe.sKeepAt != 0L;
                 // No frame came back for a while: the request is not reaching the renderer
-                // on this build. Snap and stop rather than pump for ever.
+                // on this build. Snap, ask for one final frame, and stop rather than pump forever.
                 if (live && android.os.SystemClock.uptimeMillis() - WallpaperProbe.sKeepAt
                         > WallpaperProbe.sKeepDurMs + 250L) {
                     WallpaperProbe.sKeepDim = WallpaperProbe.sKeepTo;
                     WallpaperProbe.sKeepFrom = WallpaperProbe.sKeepTo;
                     WallpaperProbe.sKeepAt = 0L;
                     live = false;
+                    snapped = true;
                 }
             }
             if (!live) {
                 WallpaperProbe.sKeepPumping = false;
+                if (snapped) requestFrame(false);
                 return;
             }
             requestFrame(true);
@@ -431,65 +510,73 @@ public final class WallpaperEngines {
         if (eng != null && !frameRequest(eng, keepAlive)) WallpaperDiag.reportNoFrameRequest(eng);
     }
 
-    /**
-     * Whether an entry's boolean is the one that DEFERS the post-render teardown, read off that
-     * build's own bytecode and never guessed.
-     *
-     * Index-aligned with FRAME_REQUESTS. True only where the dex has been read: T and U hand
-     * their argument to the post-render step, where false runs finishRendering() on the spot -
-     * the EGL surface and context destroyed after the frame - and true defers it by a second.
-     * Z's boolean is a different question entirely (whether preRender re-reads the texture), and
-     * the T(Z,I) entry is a shape nobody has met yet, so neither of those is ever given ours.
-     */
-    private static final boolean[] FRAME_REQ_DEFERS_TEARDOWN = {true, true, false, false};
+    private static java.util.List<EngineNames.FrameRequestCandidate> candidatesFor(Object eng) {
+        EngineNames.resolve(eng);
+        Class<?> declaring = EngineNames.frameRequestDeclaringClass(eng.getClass());
+        long vc = wallpaperVersionCode();
+        synchronized (FRAME_REQ_LOCK) {
+            if (declaring != sFrameReqClass || (sFrameReqVersion == 0L && vc != 0L)) {
+                sFrameReqCandidates = EngineNames.resolveFrameRequests(
+                        declaring, EngineNames.multiDisplay, vc);
+                sRejectedFrameReqs.clear();
+                WallpaperProbe.sFrameReq = -1;
+                sFrameReqClass = declaring;
+                sFrameReqVersion = vc;
+            }
+            return sFrameReqCandidates;
+        }
+    }
 
-    /** Tries the known frame requests, the one that answered last time first. */
+    /**
+     * Runtime liveness failover: if a GPU fade times out with 0 rendered frames and never armed,
+     * the cached candidate did not schedule preRender (e.g. R8 collision). Reject it so the next
+     * reload tries the remaining candidates instead of staying stuck on a no-op method.
+     */
+    static void onFadeTimedOutWithoutDraw(Object eng) {
+        if (eng == null) return;
+        java.util.List<EngineNames.FrameRequestCandidate> list = candidatesFor(eng);
+        synchronized (FRAME_REQ_LOCK) {
+            int idx = WallpaperProbe.sFrameReq;
+            if (idx >= 0 && idx < list.size() && sRejectedFrameReqs.size() + 1 < list.size()) {
+                sRejectedFrameReqs.add(idx);
+                WallpaperProbe.sFrameReq = -1;
+                Xp.log(WallpaperProbe.TAG + "frame request " + list.get(idx).signature()
+                        + " produced 0 frames; failing over to next candidate");
+            }
+        }
+    }
+
+    /** Tries the resolved frame requests, the one that answered last time first. */
     private static boolean frameRequest(Object eng, boolean keepAlive) {
-        int known = WallpaperProbe.sFrameReq;
-        if (known >= 0 && callFrameRequest(eng, known, keepAlive)) return true;
-        for (int i = 0; i < FRAME_REQUESTS.length; i++) {
-            if (i == known) continue;
-            if (callFrameRequest(eng, i, keepAlive)) {
-                WallpaperProbe.sFrameReq = i;
+        java.util.List<EngineNames.FrameRequestCandidate> list = candidatesFor(eng);
+        int known;
+        boolean knownRejected;
+        synchronized (FRAME_REQ_LOCK) {
+            known = WallpaperProbe.sFrameReq;
+            knownRejected = sRejectedFrameReqs.contains(known);
+        }
+        if (known >= 0 && known < list.size() && !knownRejected
+                && callFrameRequest(eng, list.get(known), keepAlive)) {
+            return true;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            boolean rejected;
+            synchronized (FRAME_REQ_LOCK) {
+                rejected = (i == known) || sRejectedFrameReqs.contains(i);
+            }
+            if (rejected) continue;
+            if (callFrameRequest(eng, list.get(i), keepAlive)) {
+                synchronized (FRAME_REQ_LOCK) {
+                    WallpaperProbe.sFrameReq = i;
+                }
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean callFrameRequest(Object eng, int entry, boolean keepAlive) {
-        Object[] req = FRAME_REQUESTS[entry];
-        Object[] args = new Object[req.length - 1];
-        System.arraycopy(req, 1, args, 0, args.length);
-        // The argument is the OEM's, not ours, everywhere its meaning has not been read out of
-        // that build's bytecode. It used to be overwritten with keepAlive unconditionally, which
-        // sent `true` where FRAME_REQUESTS deliberately says FALSE, the no-animation value at
-        // every one of these entry points.
-        //
-        // On 7.0.7 that went unnoticed: the frame request there is U(Z), which reaches preRender
-        // either way. On 8.0.8-flip the frame request is Z(Z), which posts preRender - V(Z),
-        // named by its own "#preRender" trace section - and THAT one branches on the argument.
-        // With true it never re-read the texture, so a GPU fade armed on nothing: measured as
-        // `gpu fade timed out after 226 frames (armed=false)`, about 1.9s of the cover sitting
-        // in the wallpaper process without being drawn, which is what read on the phone as the
-        // cover taking seconds to appear and needing a fold or a rotation to show up.
-        //
-        // Where the boolean IS the teardown flag, though, ours is the right value and sending
-        // the OEM's costs the whole animation: a run of frames asked for with false destroys the
-        // EGL context after every one of them, and the next frame is a new context, which the
-        // engine treats as a new surface and re-uploads everything for. That is a fade at 9-17
-        // frames where the same fade with true draws 44-46 - the difference between a crossfade
-        // and a slideshow, and what made the frost going on for the lyrics stutter.
-        if (keepAlive && entry < FRAME_REQ_DEFERS_TEARDOWN.length
-                && FRAME_REQ_DEFERS_TEARDOWN[entry]
-                && args.length > 0 && args[0] instanceof Boolean) {
-            args[0] = Boolean.TRUE;
-        }
-        try {
-            Xp.callMethod(eng, (String) req[0], args);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+    private static boolean callFrameRequest(Object eng, EngineNames.FrameRequestCandidate c,
+                                            boolean keepAlive) {
+        return c.invoke(eng, keepAlive);
     }
 }

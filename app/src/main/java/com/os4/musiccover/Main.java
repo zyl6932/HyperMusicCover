@@ -1235,7 +1235,8 @@ public class Main extends XposedModule {
                         View d = (View) Xp.getObjectField(chain.getThisObject(),
                                 "deductedImageView");
                         if (d != null && d.getVisibility() == View.VISIBLE) {
-                            d.setVisibility(View.INVISIBLE);
+                            sDeductedRef = d;
+                            setDeductedVisibility(d, View.INVISIBLE);
                             Xp.log(TAG + "depth re-hidden after updateDeductedImageView");
                         }
                     } catch (Throwable ignored) {
@@ -4430,6 +4431,15 @@ public class Main extends XposedModule {
                                         final boolean fresh) {
         // The one door every way into the cover goes through, so the master switch is kept here.
         if (on && !Settings.COVER_FEATURE.on()) return;
+        if (on && Looper.myLooper() == Looper.getMainLooper()) {
+            enterCoverMode(animate && screenOn());
+            // Bump generation before sending the kept cover so any queued `pushart off` runnable
+            // on the worker drops itself instead of racing behind the kept broadcast.
+            ++sPushGen;
+            CoverPush.sendKeptFirst();
+            CoverPush.pushArtAsync(true, fresh);
+            return;
+        }
         CoverPush.pushArtAsync(on, on && fresh);
         Runnable r = new Runnable() {
             @Override

@@ -325,6 +325,12 @@ public final class WallpaperArt {
 
     private static Handler sComposer;
 
+    public static void resetWorker() {
+        synchronized (WallpaperProbe.class) {
+            sComposer = null;
+        }
+    }
+
     private static Handler composer() {
         synchronized (WallpaperProbe.class) {
             if (sComposer == null) {
@@ -348,7 +354,7 @@ public final class WallpaperArt {
         final int seq = ++WallpaperProbe.sSrcSeq;
         final long t0 = SystemClock.uptimeMillis();
         WallpaperProbe.sComposing.incrementAndGet();
-        composer().post(new Runnable() {
+        boolean posted = composer().post(new Runnable() {
             @Override
             public void run() {
                 if (seq != WallpaperProbe.sSrcSeq) {
@@ -430,6 +436,7 @@ public final class WallpaperArt {
                 if (!Gen.post(apply)) WallpaperProbe.sComposing.decrementAndGet();
             }
         });
+        if (!posted) WallpaperProbe.sComposing.decrementAndGet();
     }
 
     /**
@@ -508,7 +515,7 @@ public final class WallpaperArt {
      * ahead of it, put up right here on the main thread - no source to read, no composer queue
      * to wait in. Nothing when it is not here or not this one; the push behind brings it then.
      */
-    public static void applyKept(String preKey, boolean reload, boolean fade) {
+    public static boolean applyKept(String preKey, boolean reload, boolean fade) {
         Composed c = WallpaperProbe.sComposed;
         int w = WallpaperProbe.sReportedW, h = WallpaperProbe.sReportedH;
         if (c == null || preKey == null || !preKey.equals(c.preKey) || c.sharp.isRecycled()
@@ -516,8 +523,9 @@ public final class WallpaperArt {
             Xp.log(WallpaperProbe.TAG + "the tap's kept cover is not here (" + (c == null ? "nothing kept"
                     : preKey != null && preKey.equals(c.preKey) ? "size or path" : "another")
                     + "), waiting for the push");
-            return;
+            return false;
         }
+        WallpaperProbe.sSrcSeq++;
         // Kept for as long as it is on screen again (DROP_COMPOSED looks at sArt).
         composer().removeCallbacks(DROP_COMPOSED);
         if (WallpaperProbe.sLyricBlurWant && !frostedHas(c.sharp)) cacheFrosted(c.sharp, frostOf(c, w, h));
@@ -526,6 +534,7 @@ public final class WallpaperArt {
         WallpaperProbe.applyArt(c.sharp, reload, fade);
         final CoverCompose.Source src = c.source;
         if (src != null && WallpaperProbe.sCtx != null) saveSourceLater(WallpaperProbe.sCtx, src, WallpaperProbe.sCardMode);
+        return true;
     }
 
     private static boolean frostedHas(Bitmap sharp) {
@@ -543,7 +552,7 @@ public final class WallpaperArt {
     public static void precompose(final String path, final boolean cardMode,
                                    final String preKey) {
         WallpaperProbe.sComposing.incrementAndGet();
-        composer().post(new Runnable() {
+        boolean posted = composer().post(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -569,6 +578,7 @@ public final class WallpaperArt {
                 }
             }
         });
+        if (!posted) WallpaperProbe.sComposing.decrementAndGet();
     }
 
     /** This process's own copy of the source, for its next cold start. Low priority, later. */
@@ -634,17 +644,19 @@ public final class WallpaperArt {
         if (art.getWidth() == w && art.getHeight() == h) return art;
         final String key = w + "x" + h;
         Bitmap fitted = WallpaperProbe.sShadeFitted;
-        if (fitted != null && !fitted.isRecycled() && key.equals(WallpaperProbe.sShadeFitOf)) return fitted;
+        if (fitted != null && !fitted.isRecycled() && WallpaperProbe.sShadeFitArt == art
+                && key.equals(WallpaperProbe.sShadeFitOf)) {
+            return fitted;
+        }
         try {
             fitted = Bitmap.createScaledBitmap(art, w, h, true);
         } catch (Throwable t) {
             Xp.log(WallpaperProbe.TAG + "shade art could not be fitted to " + key + ": " + t);
             return null;
         }
-        final Bitmap old = WallpaperProbe.sShadeFitted;
         WallpaperProbe.sShadeFitted = fitted;
+        WallpaperProbe.sShadeFitArt = art;
         WallpaperProbe.sShadeFitOf = key;
-        if (old != null && old != fitted && !old.isRecycled()) old.recycle();
         return fitted;
     }
 }
