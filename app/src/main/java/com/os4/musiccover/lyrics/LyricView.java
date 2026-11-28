@@ -1625,7 +1625,13 @@ final class LyricView extends View {
                         }
                         apply(b);
                         invalidate();
-                        kick();
+                        // New lines are a new picture, and in the still mode a frame only
+                        // reaches the panel when it is drawn with the lock - the same way a new
+                        // song asks. A kick here was enough to move nothing at all, so the wake
+                        // the track change had armed (before these lines existed) was never
+                        // replaced (2026-11-29).
+                        if (LockLyrics.still()) LockLyrics.drawStill();
+                        else kick();
                     }
                 });
             }

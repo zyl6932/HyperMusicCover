@@ -71,9 +71,9 @@ public final class LockLyrics {
      * The playing song's length when its metadata can be believed - the same rule the song key
      * uses (TrackIdentity: above zero, and not QQ's 60000ms placeholder) - else 0.
      *
-     * Two things need an end that the lyric lines do not give: a position that runs past it is a
-     * repeat-one loop the session never published (see positionMs), and a page with no line left
-     * to move at has the song's end as its next move (see scheduleStillWake).
+     * One thing needs an end the lyric lines do not give: a position that runs past it is a
+     * repeat-one loop the session never published (see positionMs). The still mode's wake does
+     * not - it asks the page where it moves next, and "nowhere" means there is nothing to arm.
      */
     private static volatile long sDurMs;
 
@@ -1270,16 +1270,16 @@ public final class LockLyrics {
     }
 
     public static void onPlaybackState(PlaybackState s) {
-        int was = positionMs();
         sState = s;
         sStateReadAt = SystemClock.uptimeMillis();
         LyricView v = sView;
         if (v == null) return;
-        // In the still mode a kick draws a frame the held-down display never takes, so a loop
-        // or a seek has to be drawn the way every other still frame is: with the lock. Without
-        // this the page only found out at the next scheduled move - which, at the end of a song
-        // that loops, is a whole intro away (2026-11-19).
-        if (sStill && positionMs() + 1000 < was) drawStill();
+        // In the still mode a kick draws a frame the held-down display never takes, so every
+        // state change is drawn the way every other still frame is: with the lock, and with the
+        // next wake rearranged. It used to be drawn only when the position went backwards, but
+        // the position it was compared against had already been taken round the song
+        // (positionMs), so a loop could read as no movement at all (2026-11-29).
+        if (sStill) drawStill();
         else v.kick();
     }
 
@@ -1953,8 +1953,11 @@ public final class LockLyrics {
         }
     }
 
-    /** One settled frame, with the display let up long enough to show it; then the next wake. */
-    private static void drawStill() {
+    /**
+     * One settled frame, with the display let up long enough to show it; then the next wake.
+     * Also called by the view the moment a new layout lands - new lines are a new picture.
+     */
+    static void drawStill() {
         if (sStillOff || !stillVisible()) return;
         LyricView v = sView;
         if (v == null || !v.isAttachedToWindow()) return;
@@ -2025,12 +2028,6 @@ public final class LockLyrics {
         }
     };
 
-    /**
-     * A move further away than this is not a move the page is waiting for; it is a time that
-     * does not exist. Arm nothing and let the tick ask again rather than trust it.
-     */
-    private static final long STILL_MAX_MOVE_MS = 30L * 60_000L;
-
     /** A wake at the next moment the stack moves, or none if it will not. See STILL_WAKE. */
     private static void scheduleStillWake() {
         LyricView v = sView;
@@ -2041,25 +2038,17 @@ public final class LockLyrics {
         }
         int pos = positionMs();
         long at = v.nextMoveAfter(pos);
-        long dur = sDurMs;
-        if (dur > 0L && (at < 0 || at > dur)) {
-            // Nothing left in the song to move the page: the last line is up and the rest is
-            // outro. The song's own end is what moves it next - it loops, and with a repeat
-            // that ends here the session's position comes back to the top (or positionMs takes
-            // it round). Waking there is what brings a repeat-one back at the loop instead of
-            // at the first line's switch, an intro's length later, or never (2026-11-19).
-            at = dur;
-        } else if (at < 0 || at - pos > STILL_MAX_MOVE_MS) {
+        if (at < 0) {
+            // Nothing in the page moves again: either the last line is up and the rest is
+            // outro, or the view has not been laid out with these lines yet. Either way there
+            // is no time to wake for. There is deliberately no fallback to the song's end: that
+            // wake is two to three minutes out, and every redraw re-arms it at the same
+            // distance, so the page never moved again for the rest of the song (2026-11-29).
+            // The tick asks again a second later, and a landing layout asks at once.
             cancelStillWake();
             return;
         }
         long delay = at - pos + STILL_WAKE_SLACK_MS;
-        if (delay <= 0L) {
-            // pos is already at or past the song's end with the session not saying so yet;
-            // an immediate wake would only ask again in the same place.
-            cancelStillWake();
-            return;
-        }
         Main.main().removeCallbacks(STILL_WAKE_NOW);
         Main.main().postDelayed(STILL_WAKE_NOW, delay);
         sStillDueAt = SystemClock.uptimeMillis() + delay;
