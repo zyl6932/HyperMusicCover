@@ -525,6 +525,8 @@ internal object IslandMaterial {
     private var inkAt = 0L
     private var inkCached = intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.WHITE)
     private var darkFor: WeakReference<Context>? = null
+    /** The uiMode the kept dark Context was made under. */
+    private var darkNight = false
     private var dark: Context? = null
 
     /**
@@ -556,7 +558,16 @@ internal object IslandMaterial {
     private var inkIds: IntArray? = null
 
     private fun darkContext(context: Context): Context {
-        if (darkFor?.get() === context) dark?.let { return it }
+        // createDarkContext hands the live Context back when the system is already in the night
+        // mode instead of copying it (it does not have to for its own callers, which ask afresh
+        // every time). That one follows the system into day: kept, it read the light colours and
+        // the words turned black on glass, whose own words stayed white until SystemUI restarted
+        // in the day (2026-11-30). The copy made in the day is fixed, so the keep is only good
+        // for the mode it was made under.
+        val night = (context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        if (darkFor?.get() === context && darkNight == night) dark?.let { return it }
         val made = darkContextMethod?.invoke(null, context) as? Context ?: run {
             val config = android.content.res.Configuration(context.resources.configuration)
             config.uiMode = (config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
@@ -564,6 +575,7 @@ internal object IslandMaterial {
             context.createConfigurationContext(config)
         }
         darkFor = WeakReference(context)
+        darkNight = night
         dark = made
         return made
     }
