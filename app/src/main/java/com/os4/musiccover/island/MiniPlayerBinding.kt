@@ -620,9 +620,10 @@ internal class MiniPlayerBinding(
                 else -> buttonIcon(b)
             }
         },
-        // A plate only under words: the plugin's pictures carry their own round shell, and
-        // only setActionTextData gives its button a background - one under a picture drew a
-        // second shell round it (2026-09-25).
+        // A plate only under words, and only when the app gave one a colour: the plugin's
+        // pictures carry their own round shell, and setActionTextData / ModuleTextButton4ViewHolder
+        // set a background only for a non-null actionBgColor - one under a picture drew a second
+        // shell round it (2026-09-25; a plate with no colour at all, 2026-11-30).
         background = { if (b.type == 2) buttonPlate(b) else null },
         label = b.label,
         onClick = { pressButton(b) },
@@ -689,7 +690,9 @@ internal class MiniPlayerBinding(
         return runCatching { (b.picture ?: b.action?.getIcon())?.loadDrawable(views.context) }.getOrNull()
     }
 
-    private fun buttonPlate(b: LockIslands.Button): android.graphics.drawable.Drawable {
+    /** A word button's plate: its colour, and its pressed one - none when it gave no colour. */
+    private fun buttonPlate(b: LockIslands.Button): android.graphics.drawable.Drawable? {
+        val color = b.bg ?: return null
         val ctx = pluginOf(b.row.get())?.first
         fun plate(name: String, fallback: Int): android.graphics.drawable.Drawable {
             val id = ctx?.resources?.getIdentifier(name, "drawable", "miui.systemui.plugin") ?: 0
@@ -699,12 +702,13 @@ internal class MiniPlayerBinding(
                     setColor(fallback)
                 }
         }
-        val normal = plate("focus_button_background_n", 0x33FFFFFF)
-        val pressed = plate("focus_button_background_p", 0x55FFFFFF)
-        b.bg?.let { (normal as? android.graphics.drawable.GradientDrawable)?.setColor(it) }
+        val normal = plate("focus_button_background_n", color)
         // Pressed: its own colour, else its plate's a little lighter, as the dark template's.
-        (b.press ?: b.bg?.let { androidx.core.graphics.ColorUtils.blendARGB(it, android.graphics.Color.WHITE, 0.15f) })
-            ?.let { (pressed as? android.graphics.drawable.GradientDrawable)?.setColor(it) }
+        val pressedColor = b.press
+            ?: androidx.core.graphics.ColorUtils.blendARGB(color, android.graphics.Color.WHITE, 0.15f)
+        val pressed = plate("focus_button_background_p", pressedColor)
+        (normal as? android.graphics.drawable.GradientDrawable)?.setColor(color)
+        (pressed as? android.graphics.drawable.GradientDrawable)?.setColor(pressedColor)
         return android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(IntArray(0), normal)
@@ -718,7 +722,7 @@ internal class MiniPlayerBinding(
      */
     private fun pressButton(b: LockIslands.Button) {
         MiniPlayerRuntime.noteTouch("focus button ${b.index} '${b.label}' ${b.iconName}")
-        val target = b.row.get()?.let { rowButton(it, b.index, b.type) }
+        val target = b.row.get()?.let { rowButton(it, b.index, b.type, b.textButton) }
         if (target != null && target.hasOnClickListeners()) {
             target.performClick()
             return
@@ -739,12 +743,15 @@ internal class MiniPlayerBinding(
 
     /**
      * The row's own button: focus_button_icon1, 2, 3 for a picture, focus_button_progress1, 2, 3
-     * for one in a ring, focus_button_container_action for the text one (ModuleButtonViewHolder).
+     * for one in a ring, focus_button_container_action for the actions array's text one
+     * (ModuleButtonViewHolder). A textButton's own is numbered instead,
+     * focus_button_container_action1, 2, 3 (ModuleTextButton4ViewHolder).
      */
-    private fun rowButton(row: View, index: Int, type: Int): View? {
-        val names = when (type) {
-            1 -> setOf("focus_button_progress${index + 1}")
-            2 -> setOf("focus_button_container_action")
+    private fun rowButton(row: View, index: Int, type: Int, textButton: Boolean = false): View? {
+        val names = when {
+            textButton -> setOf("focus_button_container_action${index + 1}")
+            type == 1 -> setOf("focus_button_progress${index + 1}")
+            type == 2 -> setOf("focus_button_container_action")
             else -> setOf("focus_button_icon${index + 1}")
         }
         val queue = ArrayDeque<View>()
