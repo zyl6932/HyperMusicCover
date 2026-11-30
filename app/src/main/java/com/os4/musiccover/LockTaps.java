@@ -284,6 +284,16 @@ public final class LockTaps {
     private static java.lang.reflect.Field sHelperField;
     private static java.lang.reflect.Method sHelperTouch;
 
+    /**
+     * Whether the OEM's own touch handling saw this gesture's DOWN.
+     *
+     * A gesture that reaches it was not taken by a view over the lock screen, so the OEM's
+     * DoubleTapHelper already has it and feeding it again counts one tap twice: a single tap
+     * on the cover read as a double and slept the screen (measured on the device, 2026-12-01).
+     * Only the gestures the views do take - the pill's, the card's - are fed.
+     */
+    private static boolean sOemOwnsGesture;
+
     /** Installed with the tap hook: the OEM's injector is where its DoubleTapHelper lives. */
     static void hookInjector(ClassLoader cl) {
         try {
@@ -292,6 +302,20 @@ public final class LockTaps {
                 Object self = chain.getThisObject();
                 Object held = sInjector == null ? null : sInjector.get();
                 if (self != null && self != held) sInjector = new java.lang.ref.WeakReference<>(self);
+                // Reaching here at the DOWN means no view took the gesture: the OEM decides it,
+                // and the dispatch hook leaves it alone.
+                try {
+                    java.util.List<Object> a = chain.getArgs();
+                    for (int i = 0; i < a.size(); i++) {
+                        if (a.get(i) instanceof MotionEvent
+                                && ((MotionEvent) a.get(i)).getActionMasked()
+                                == MotionEvent.ACTION_DOWN) {
+                            sOemOwnsGesture = true;
+                            break;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
                 return chain.proceed();
             });
         } catch (Throwable t) {
@@ -302,6 +326,9 @@ public final class LockTaps {
     /** The OEM's own double tap, fed the events it would otherwise never see. */
     static void feedOemDoubleTap(MotionEvent ev) {
         if (ev == null) return;
+        // The OEM saw this gesture itself; handing it the same DOWN again would read as a
+        // second tap and sleep the screen on a single tap.
+        if (sOemOwnsGesture) return;
         // This runs on every event of a drag; the helper only decides on these three, and
         // asking the keyguard for anything per MOVE is wasted work.
         int action = ev.getActionMasked();
@@ -507,6 +534,9 @@ public final class LockTaps {
                 } catch (Throwable ignored) {
                 }
                 if (ev != null) {
+                    // The injector hook sets this when the OEM's own handling gets the DOWN;
+                    // the answer belongs to one gesture, so it is asked again at every DOWN.
+                    if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) sOemOwnsGesture = false;
                     if (takeIslandSecondTap(ev)) return Boolean.TRUE;
                     // A touch on the lit lock screen counts as the user being there.
                     Main.touchKeepsAwake();
@@ -548,6 +578,10 @@ public final class LockTaps {
                             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
                                 noteIslandTapDown(ev.getRawX(), ev.getRawY());
                             }
+                            // Taken here, the gesture never reached the OEM: fed so the pill
+                            // keeps double-tap-to-sleep. A pair that begins there has its
+                            // second tap dropped above, so that one does not sleep.
+                            feedOemDoubleTap(ev);
                             return Boolean.TRUE;
                         }
                     } catch (Throwable ignored) {
@@ -671,6 +705,9 @@ public final class LockTaps {
                     Xp.w(Main.TAG + "card tap action failed: " + t);
                 }
             }
+            // The tap is taken here, so the tree saw only the synthetic CANCEL: the real UP
+            // goes to the OEM's helper, and a pair on the card can still sleep the screen.
+            feedOemDoubleTap(ev);
             return true;
         }
         return false;
