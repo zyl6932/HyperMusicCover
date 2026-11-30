@@ -153,6 +153,7 @@ sysui.shade.expansion
 sysui.shade.expansion_change
 sysui.shade.root_ctor
 sysui.shade.scale
+sysui.taps.injector
 sysui.taps.shade_dispatch
 sysui.transport.next
 sysui.transport.previous

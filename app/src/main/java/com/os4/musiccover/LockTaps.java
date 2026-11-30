@@ -248,7 +248,7 @@ public final class LockTaps {
         if (!sSleepWatched) {
             sSleepWatched = true;
             try {
-                c.getContentResolver().registerContentObserver(
+                Gen.observer(c.getContentResolver(),
                         android.provider.Settings.System.getUriFor("gesture_wakeup"), false,
                         new android.database.ContentObserver(Main.main()) {
                             @Override
