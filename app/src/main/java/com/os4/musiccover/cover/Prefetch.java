@@ -125,6 +125,9 @@ public final class Prefetch {
     /** Decoded artwork, keyed on the URI it came from. Guarded by CACHE. */
     private static final java.util.LinkedHashMap<String, Bitmap> CACHE =
             new java.util.LinkedHashMap<>(8, 0.75f, true);
+    /** URIs that already failed to read (e.g. private file:// ENOENT), to avoid repeated I/O. */
+    private static final java.util.LinkedHashSet<String> DEAD = new java.util.LinkedHashSet<>();
+    private static final int DEAD_MAX = 32;
 
     private static Handler sWork;
 
@@ -495,11 +498,24 @@ public final class Prefetch {
         synchronized (CACHE) {
             Bitmap have = CACHE.get(key);
             if (have != null && !have.isRecycled()) return;
+            if (DEAD.contains(key)) return;
         }
         long t0 = SystemClock.uptimeMillis();
         Bitmap b = load(it.icon);
-        if (b == null) return;
+        if (b == null) {
+            synchronized (CACHE) {
+                DEAD.add(key);
+                while (DEAD.size() > DEAD_MAX) {
+                    java.util.Iterator<String> iter = DEAD.iterator();
+                    if (!iter.hasNext()) break;
+                    iter.next();
+                    iter.remove();
+                }
+            }
+            return;
+        }
         synchronized (CACHE) {
+            DEAD.remove(key);
             CACHE.put(key, b);
         }
         Xp.log(TAG + "fetched \"" + it.title + "\" " + b.getWidth() + "x" + b.getHeight()
