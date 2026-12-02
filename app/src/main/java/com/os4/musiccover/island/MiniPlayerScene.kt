@@ -18,9 +18,16 @@ internal object MiniPlayerScene {
     @Volatile private var controlCenterActive = false
     @Volatile var keyguardGoingAway = false
         private set
+    @Volatile private var keyguardGoingAwayAt = 0L
     @Volatile var aodActive = false
         private set
     @Volatile private var fullScreenAod = false
+
+    /**
+     * Unlock fade-out lasts a few hundred ms. If keyguardGoingAway stays true past this while
+     * the keyguard is still locked (cancelled unlock or missed notifyKeyguardState(true)), clear it.
+     */
+    private const val GOING_AWAY_MAX_MS = 1500L
 
     /**
      * The doze is the full-screen AOD, the one that keeps the row (holdButtonsThroughDoze).
@@ -94,7 +101,10 @@ internal object MiniPlayerScene {
 
     private fun setAodActive(active: Boolean) {
         val keyguardExitReset = active && keyguardGoingAway
-        if (keyguardExitReset) keyguardGoingAway = false
+        if (keyguardExitReset) {
+            keyguardGoingAway = false
+            keyguardGoingAwayAt = 0L
+        }
         // Asked once per change of the doze, not per frame: it reflects into the AOD manager.
         val fullScreen = active && (aodActive && fullScreenAod || Main.fullAodOn())
         if (aodActive == active && fullScreenAod == fullScreen && !keyguardExitReset) return
@@ -106,9 +116,31 @@ internal object MiniPlayerScene {
     }
 
     private fun setKeyguardGoingAway(goingAway: Boolean) {
-        if (keyguardGoingAway == goingAway) return
+        if (keyguardGoingAway == goingAway) {
+            if (goingAway) keyguardGoingAwayAt = android.os.SystemClock.uptimeMillis()
+            return
+        }
         keyguardGoingAway = goingAway
+        keyguardGoingAwayAt = if (goingAway) android.os.SystemClock.uptimeMillis() else 0L
         if (goingAway) MiniPlayerRuntime.forgetRestoreScene()
         MiniPlayerRuntime.refresh()
+    }
+
+    /**
+     * Clears stale keyguardGoingAway once the keyguard has actually left the screen, or when an
+     * unlock attempt was cancelled and the lock screen remained locked past the fade-out window.
+     */
+    fun reconcile(locked: Boolean, onKeyguard: Boolean) {
+        if (!keyguardGoingAway) return
+        val now = android.os.SystemClock.uptimeMillis()
+        val leftScreen = !locked && !onKeyguard
+        val cancelledOnLock = locked && keyguardGoingAwayAt != 0L &&
+            now - keyguardGoingAwayAt > GOING_AWAY_MAX_MS
+        if (!leftScreen && !cancelledOnLock) return
+        keyguardGoingAway = false
+        keyguardGoingAwayAt = 0L
+        if (cancelledOnLock) {
+            Xp.log("MCMini: cleared stale keyguardGoingAway while locked")
+        }
     }
 }

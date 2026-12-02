@@ -2515,6 +2515,7 @@ internal class MiniPlayerController(
         val config = this.config
         val enabled = config.getBoolean(MiniPlayerConfig.ENABLED)
         val current = controller
+        MiniPlayerScene.reconcile(Main.keyguardLocked(), Main.onKeyguardNow())
         // Any island at all: the music, or a notification.
         val sessionUsable = islandKeys.isNotEmpty()
         // Unlocking, the keyguard says it is going away on the first frame of its fade-out.
