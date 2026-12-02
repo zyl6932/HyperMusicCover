@@ -4414,6 +4414,22 @@ public class Main extends XposedModule {
     }
 
     /**
+     * Exits cover mode when every artwork source failed and no cover reached the wallpaper,
+     * keeping sTrackKey intact so AUTO mode does not immediately re-enter for the same track.
+     */
+    public static void abortMissingCoverArt(final int gen) {
+        Runnable r = new Runnable() {
+            @Override
+            public void run() {
+                if (gen != sPushGen || !sCoverMode || keepsWallpaper()) return;
+                exitCoverMode(screenOn());
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else main().post(r);
+    }
+
+    /**
      * Springing the clock needs Choreographer frames, and those stop while the display is off.
      * An animation started then never settles, and leaves the hold pinned half way.
      */
