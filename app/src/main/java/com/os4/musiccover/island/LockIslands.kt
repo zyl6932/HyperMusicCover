@@ -1436,8 +1436,17 @@ internal object LockIslands {
             "chatInfo" -> named(info, "picProfileDark", "picProfile")
             else -> named(info, "picFunction")
         }.filter { it.name.isNotEmpty() }
-        Template(html(str(info, "title")),
-            html(str(info, "content").ifEmpty { str(info, "subContent") }), timer, pics + ticker(v2))
+        val title = html(str(info, "title"))
+        val rawContent = html(str(info, "content").ifEmpty { str(info, "subContent") })
+        // Super-island payloads carry pill-sized copy in param_island.bigIslandArea alongside full
+        // shade-card copy in iconTextInfo.content. Fall back to it only when rawContent overflows.
+        val big = v2.optJSONObject("param_island")?.optJSONObject("bigIslandArea")
+        val islandSummary = listOfNotNull(
+            big?.optJSONObject("textInfo"),
+            big?.optJSONObject("imageTextInfoRight")?.optJSONObject("textInfo"),
+        ).firstNotNullOfOrNull { t -> str(t, "title").takeIf { it.isNotEmpty() } }?.let(::html)
+        val content = FocusCompactSummary.chooseContent(title, rawContent, islandSummary)
+        Template(title, content, timer, pics + ticker(v2))
     }.getOrNull()
 
     /**
