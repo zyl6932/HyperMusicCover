@@ -120,6 +120,10 @@ internal class MiniPlayerController(
     private var clockTopAsked = Float.NaN
 
     private val preDraw = ViewTreeObserver.OnPreDrawListener { android.os.Trace.beginSection("MC islandsPreDraw"); try {
+        if (destroyed) return@OnPreDrawListener true
+        if (!inHost(left) || !inHost(right)) {
+            MiniPlayerRuntime.onShortcutsDetached(host)
+        }
         stackHost.holdKept()
         groupMotion.holdRows()
         // The rows can settle after the stack last told the clock where they are - a row let out
@@ -2834,9 +2838,20 @@ internal class MiniPlayerController(
      */
     private fun switchedOff(button: View): Boolean = button.visibility == View.GONE
 
-    /** A button the row is laid out by: switched on, and laid out. */
+    /** Whether [v] is still attached inside [host], so restOrigin walks all the way to host. */
+    private fun inHost(v: View): Boolean {
+        if (!v.isAttachedToWindow) return false
+        var cur: View? = v
+        while (cur != null) {
+            if (cur === host) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
+    /** A button the row is laid out by: switched on, attached in host, and laid out. */
     private fun placesRow(button: View): Boolean =
-        !switchedOff(button) && button.width > 0 && button.height > 0
+        !switchedOff(button) && inHost(button) && button.width > 0 && button.height > 0
 
     /**
      * The row's height on the screen: the buttons', or where one switched off was laid out
@@ -2850,8 +2865,8 @@ internal class MiniPlayerController(
             l != null && r != null -> (l[1] + r[1]) / 2f
             l != null -> l[1]
             r != null -> r[1]
-            left.height > 0 -> restCentre(left)[1]
-            right.height > 0 -> restCentre(right)[1]
+            inHost(left) && left.height > 0 -> restCentre(left)[1]
+            inHost(right) && right.height > 0 -> restCentre(right)[1]
             else -> null
         }
         if (y != null) {

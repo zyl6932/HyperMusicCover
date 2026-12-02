@@ -46,7 +46,8 @@ import org.json.JSONObject
 /** Owns one mini player for each live keyguard shortcut host. */
 object MiniPlayerRuntime {
     private data class Held(val left: View, val right: View, val controller: MiniPlayerController,
-                            val listener: View.OnAttachStateChangeListener? = null)
+                            val listener: View.OnAttachStateChangeListener? = null,
+                            val shortcutDetach: View.OnAttachStateChangeListener? = null)
 
     /** One thread for scaling artwork, so a track change never decodes on the main thread. */
     internal val artWorker: java.util.concurrent.ExecutorService =
@@ -152,14 +153,14 @@ object MiniPlayerRuntime {
     fun retire() {
         installTask?.let { Gen.removeCallbacks(it) }
         installTask = null
+        lastRebindAt = 0L
         val all = synchronized(controllers) {
             val held = controllers.entries.map { it.key to it.value }
             controllers.clear()
             held
         }
         for ((host, h) in all) {
-            runCatching { Gen.unattachState(host, h.listener) }
-            runCatching { h.controller.destroy() }
+            releaseHeld(host, h)
         }
         // The OEM's full-AOD controller is a singleton and holds the proxy directly. Left
         // there, it is a host reference into this class loader - and `added` was a local, so
@@ -909,8 +910,46 @@ object MiniPlayerRuntime {
     /** The pending retries of scheduleInstall, so a retirement can take them back. */
     private var installTask: Runnable? = null
 
+    /** Last time a detached shortcut row asked for a rebind, to keep preDraw from scanning every frame. */
+    private var lastRebindAt = 0L
+
+    private fun releaseHeld(host: ViewGroup, h: Held) {
+        h.listener?.let { runCatching { Gen.unattachState(host, it) } }
+        h.shortcutDetach?.let { l ->
+            runCatching { Gen.unattachState(h.left, l) }
+            runCatching { Gen.unattachState(h.right, l) }
+        }
+        runCatching { h.controller.destroy() }
+    }
+
+    /** Whether [view] is currently attached inside [host]'s view hierarchy (not a stale detached copy). */
+    private fun isLiveInHost(view: View, host: ViewGroup): Boolean {
+        if (!view.isAttachedToWindow) return false
+        var cur: View? = view
+        while (cur != null) {
+            if (cur === host) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
+    /**
+     * SystemUI can swap or rebuild keyguard_shortcut_layout inside the same shade window without
+     * firing addShortcutViews again. Re-resolve live shortcut views under [host] with a short
+     * throttle so a detached layout cannot pin the capsule at y=0 or hide the shortcut discs.
+     */
+    internal fun onShortcutsDetached(host: ViewGroup) {
+        if (!host.isAttachedToWindow) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastRebindAt < 500L) return
+        lastRebindAt = now
+        // Always post asynchronously: callers include OnPreDrawListener and onViewDetachedFromWindow,
+        // where tearing down/rebuilding views and ViewTreeObserver listeners synchronously is unsafe.
+        scheduleInstall(host, lastShortcutController?.get(), immediate = false)
+    }
+
     /** The shortcut row has just been built: the pill goes between its two buttons. */
-    private fun scheduleInstall(root: View, shortcutController: Any?) {
+    private fun scheduleInstall(root: View, shortcutController: Any?, immediate: Boolean = true) {
         lastRoot = WeakReference(root)
         lastShortcutController = shortcutController?.let(::WeakReference)
         // Through Gen, not root.post: a retry left on the OEM view's handler runs after the
@@ -922,7 +961,7 @@ object MiniPlayerRuntime {
                 .onFailure { Xp.w("MCMini: attach failed: $it") }
         }
         installTask = task
-        task.run()
+        if (immediate) task.run()
         Gen.post(task)
         Gen.postDelayed(task, 250L)
     }
@@ -933,38 +972,53 @@ object MiniPlayerRuntime {
         val host = root.rootView as? ViewGroup ?: return
         val old = synchronized(controllers) { controllers[host] }
         if (!config.getBoolean(MiniPlayerConfig.ENABLED)) {
-            old?.controller?.destroy()
-            old?.listener?.let { Gen.unattachState(host, it) }
+            if (old != null) releaseHeld(host, old)
             synchronized(controllers) { controllers.remove(host) }
             return
         }
-        val (left, right) = resolveShortcuts(shortcutController) ?: findShortcuts(root) ?: return
+        // MiuiShortcutController.getShortcutView can hand back a detached shortcut layout after
+        // SystemUI rebuilds keyguard_shortcut_layout. Only accept views live inside host, falling
+        // back to the attached tree under root and then host.
+        val (left, right) = resolveShortcuts(shortcutController)
+            ?.takeIf { (l, r) -> l !== r && isLiveInHost(l, host) && isLiveInHost(r, host) }
+            ?: findShortcuts(root, host)
+            ?: (if (root !== host) findShortcuts(host, host) else null)
+            ?: return
         if (left === right) return
         if (old != null && old.left === left && old.right === right) {
             old.controller.refresh()
             return
         }
-        old?.controller?.destroy()
-        // The row can be rebuilt under the same root (the keyguard keeps its window), and the
-        // old listener only leaves on detach - which then never comes. Take it back here, or
-        // every rebuild leaves one behind and pins the views it holds.
-        old?.listener?.let { Gen.unattachState(host, it) }
+        if (old != null) releaseHeld(host, old)
         val controller = MiniPlayerController(host, left, right, prefs(root.context),
             loader ?: root.context.classLoader)
+        val shortcutDetach = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                val live = synchronized(controllers) { controllers[host]?.controller === controller }
+                if (live && host.isAttachedToWindow) onShortcutsDetached(host)
+            }
+        }
         val listener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
-                synchronized(controllers) {
-                    if (controllers[host]?.controller === controller) controllers.remove(host)
+                val removed = synchronized(controllers) {
+                    val cur = controllers[host]
+                    if (cur?.controller === controller) controllers.remove(host) else null
                 }
-                controller.destroy()
-                Gen.unattachState(host, this)
+                if (removed != null) {
+                    releaseHeld(host, removed)
+                } else {
+                    Gen.unattachState(host, this)
+                }
             }
         }
         synchronized(controllers) {
-            controllers[host] = Held(left, right, controller, listener)
+            controllers[host] = Held(left, right, controller, listener, shortcutDetach)
         }
         Gen.attachState(host, listener)
+        Gen.attachState(left, shortcutDetach)
+        Gen.attachState(right, shortcutDetach)
     }
 
     private fun resolveShortcuts(controller: Any?): Pair<View, View>? = runCatching {
@@ -979,18 +1033,33 @@ object MiniPlayerRuntime {
         left to right
     }.getOrNull()
 
-    private fun findShortcuts(root: View): Pair<View, View>? {
-        var left: View? = null
-        var right: View? = null
+    private fun findShortcuts(root: View, host: ViewGroup): Pair<View, View>? {
+        val res = root.resources
+        val pkg = root.context.packageName
+        val leftId = res.getIdentifier("shortcut_view_left", "id", pkg)
+        val rightId = res.getIdentifier("shortcut_view_right", "id", pkg)
+        val leftLayoutId = res.getIdentifier("shortcut_view_left_layout", "id", pkg)
+        val rightLayoutId = res.getIdentifier("shortcut_view_right_layout", "id", pkg)
+        if (leftId == 0 && leftLayoutId == 0 || rightId == 0 && rightLayoutId == 0) return null
+        var leftView: View? = null
+        var rightView: View? = null
+        var leftLayout: View? = null
+        var rightLayout: View? = null
         fun visit(view: View) {
-            val name = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
-            if (name == "shortcut_view_left_layout") left = view
-            if (name == "shortcut_view_right_layout") right = view
+            val id = view.id
+            if (id != View.NO_ID) {
+                when (id) {
+                    leftId -> if (isLiveInHost(view, host)) leftView = view
+                    rightId -> if (isLiveInHost(view, host)) rightView = view
+                    leftLayoutId -> if (isLiveInHost(view, host)) leftLayout = view
+                    rightLayoutId -> if (isLiveInHost(view, host)) rightLayout = view
+                }
+            }
             if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
         }
         visit(root)
-        val l = left ?: return null
-        val r = right ?: return null
+        val l = leftView ?: leftLayout ?: return null
+        val r = rightView ?: rightLayout ?: return null
         return l to r
     }
 
