@@ -97,7 +97,9 @@ public final class WallpaperArt {
             // The kept composition's own frosting when this is it: a stretch, where frosted() is a
             // full-screen blur (783ms measured on a busy phone, the lyrics switched on in the cover).
             Composed kept = WallpaperProbe.sComposed;
-            Bitmap f = kept != null && kept.sharp == sharp
+            boolean fromKept = kept != null && (kept.sharp == sharp
+                    || (WallpaperProbe.sFitted == sharp && WallpaperProbe.sFittedOf == kept.sharp));
+            Bitmap f = fromKept
                     ? frostOf(kept, sharp.getWidth(), sharp.getHeight()) : CoverCompose.frosted(sharp);
             cacheFrosted(sharp, f);
             Xp.log(WallpaperProbe.TAG + "frosted " + WallpaperProbe.describe(sharp) + " in " + (SystemClock.uptimeMillis() - t0)
@@ -378,9 +380,11 @@ public final class WallpaperArt {
                         return;
                     }
                     long key = CoverCompose.sourceKey(s, cardMode);
-                    Composed hit = composedFor(key);
+                    int targetW = composeWidth(s);
+                    int targetH = composeHeight(s);
+                    Composed hit = composedFor(key, targetW, targetH);
                     kept = hit != null;
-                    Composed made = kept ? hit : compose(s, cardMode, key);
+                    Composed made = kept ? hit : compose(s, cardMode, key, targetW, targetH);
                     // SystemUI's name for it, which the next tap asks for (applyKept).
                     if (preKey != null) made.preKey = preKey;
                     made.source = s;
@@ -392,14 +396,14 @@ public final class WallpaperArt {
                     // on the main thread, in front of the crossfade the track change is waiting
                     // on. Made here it is already in the cache by the time that asks - keyed on
                     // this very bitmap, so it only hits when the composition is texture-sized,
-                    // which is the normal case (the texture is composed to the screen).
+                    // which is the normal case (composed directly to sReportedW x sReportedH).
                     if (WallpaperProbe.sLyricBlurWant && b.getWidth() == WallpaperProbe.sReportedW && b.getHeight() == WallpaperProbe.sReportedH
                             && !frostedHas(b)) {
                         // Built from the source and the layout, not from `b` - see
                         // CoverCompose.frostedFor() - but cached under `b`, which is what every
                         // reader asks with once this becomes the art. The kept small copy makes
                         // it a stretch rather than a blur.
-                        cacheFrosted(b, frostOf(made, s.w, s.h));
+                        cacheFrosted(b, frostOf(made, targetW, targetH));
                     }
                     WallpaperProbe.sTmFrosted = SystemClock.uptimeMillis();
                     keepComposed(made, 0L);
@@ -474,15 +478,31 @@ public final class WallpaperArt {
         return f;
     }
 
-    private static Composed composedFor(long key) {
-        Composed c = WallpaperProbe.sComposed;
-        return c != null && c.key == key && !c.sharp.isRecycled() ? c : null;
+    /**
+     * Composing directly at the wallpaper texture's reported size avoids an extra main-thread
+     * centerCrop, keeps applyKept() matching, and lets lyric frosting stay off the main thread on
+     * devices whose texture width is aligned narrower than the screen (e.g. 1216 vs 1220).
+     */
+    private static int composeWidth(CoverCompose.Source s) {
+        return !VideoTakeover.videoPath() && WallpaperProbe.sReportedW > 0 && WallpaperProbe.sReportedH > 0
+                ? WallpaperProbe.sReportedW : s.w;
     }
 
-    private static Composed compose(CoverCompose.Source s, boolean cardMode, long key) {
-        Bitmap sharp = cardMode ? CoverCompose.cardBackground(s.src, s.w, s.h)
-                : CoverCompose.composeWallpaper(s.src, s.w, s.h, s.bias);
-        Bitmap frost = CoverCompose.frostedSmallFor(s.src, s.w, s.h, cardMode ? 0.5f : s.bias);
+    private static int composeHeight(CoverCompose.Source s) {
+        return !VideoTakeover.videoPath() && WallpaperProbe.sReportedW > 0 && WallpaperProbe.sReportedH > 0
+                ? WallpaperProbe.sReportedH : s.h;
+    }
+
+    private static Composed composedFor(long key, int w, int h) {
+        Composed c = WallpaperProbe.sComposed;
+        return c != null && c.key == key && !c.sharp.isRecycled()
+                && c.sharp.getWidth() == w && c.sharp.getHeight() == h ? c : null;
+    }
+
+    private static Composed compose(CoverCompose.Source s, boolean cardMode, long key, int w, int h) {
+        Bitmap sharp = cardMode ? CoverCompose.cardBackground(s.src, w, h)
+                : CoverCompose.composeWallpaper(s.src, w, h, s.bias);
+        Bitmap frost = CoverCompose.frostedSmallFor(s.src, w, h, cardMode ? 0.5f : s.bias);
         return new Composed(key, sharp, frost);
     }
 
@@ -561,13 +581,17 @@ public final class WallpaperArt {
                     CoverCompose.Source s = CoverCompose.readSource(new File(path));
                     if (s == null) return;
                     long key = CoverCompose.sourceKey(s, cardMode);
-                    Composed have = composedFor(key);
-                    Composed c = have != null ? have : compose(s, cardMode, key);
+                    int targetW = composeWidth(s);
+                    int targetH = composeHeight(s);
+                    Composed have = composedFor(key, targetW, targetH);
+                    Composed c = have != null ? have : compose(s, cardMode, key, targetW, targetH);
                     c.preKey = preKey;
                     c.source = s;
                     // Stretched now as well: the tap shows it from the main thread, and a
                     // full-screen draw there is a frame the fade would start late by.
-                    if (s.w == WallpaperProbe.sReportedW && s.h == WallpaperProbe.sReportedH) frostOf(c, s.w, s.h);
+                    if (targetW == WallpaperProbe.sReportedW && targetH == WallpaperProbe.sReportedH) {
+                        frostOf(c, targetW, targetH);
+                    }
                     keepComposed(c, PRECOMPOSED_KEEP_MS);
                     Xp.log(WallpaperProbe.TAG + "precomposed" + (have != null ? " (already kept)" : "") + " in "
                             + (SystemClock.uptimeMillis() - t0) + "ms");
