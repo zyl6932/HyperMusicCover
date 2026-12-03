@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -36,8 +37,9 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.glass.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -254,11 +256,12 @@ private fun PageList(
 fun PageBackButton(onBack: () -> Unit) {
     IconButton(onClick = onBack) {
         val layoutDirection = LocalLayoutDirection.current
+        val icon = remember { MiuixIcons.Symbol.Back.toImageVector() }
         Icon(
             modifier = Modifier.graphicsLayer {
                 if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
             },
-            imageVector = MiuixIcons.Back,
+            imageVector = icon,
             contentDescription = stringResource(R.string.rules_cancel),
             tint = MiuixTheme.colorScheme.onBackground,
         )
@@ -315,13 +318,14 @@ fun GlassPageBar(
 private fun PageBackButtonOs4(onBack: () -> Unit) {
     GlassIconButton(onClick = onBack) {
         val layoutDirection = LocalLayoutDirection.current
+        val icon = remember { MiuixIcons.Symbol.ChevronBackward.toImageVector() }
         Icon(
             modifier = Modifier
                 .size(24.dp)
                 .graphicsLayer {
                     if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
                 },
-            imageVector = MiuixIcons.Glass.ChevronBackward,
+            imageVector = icon,
             contentDescription = stringResource(R.string.rules_cancel),
             tint = MiuixTheme.colorScheme.onSurface,
         )

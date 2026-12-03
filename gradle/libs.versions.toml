@@ -1,11 +1,11 @@
 [versions]
 agp = "9.5.1"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 coreKtx = "1.19.0"
 lifecycleRuntimeKtx = "2.11.0"
 activityCompose = "1.13.0"
-composeBom = "2026.09.00"
-miuix = "0.9.5-rc02"
+composeBom = "2026.12.00"
+miuix = "0.9.5-rc04"
 # The changelog renderer: CommonMark -> HTML, plus the WebView helpers that serve the
 # github-markdown-css sheets out of assets without file:// access.
 commonmark = "0.30.0"
@@ -22,7 +22,7 @@ lyriconSubscriber = "0.1.70"
 superLyricApi = "4.0"
 # HCT, for the lyric colours taken from the cover (LyricPalette). miuix already brings this
 # version in; named here because the module now calls it directly.
-materialColorUtilities = "5.0.0"
+materialColorUtilities = "6.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -37,12 +37,13 @@ miuix-core = { group = "top.yukonga.miuix.kmp", name = "miuix-core-android", ver
 miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui-android", version.ref = "miuix" }
 miuix-material = { group = "top.yukonga.miuix.kmp", name = "miuix-material-android", version.ref = "miuix" }
 miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur-android", version.ref = "miuix" }
-# The OS4 glass surfaces (top bar, navigation bar, dialogs, dropdowns, panels) and the
-# icon set their controls use. Both are what the settings UI's OS4 style is built from.
+# The OS4 glass surfaces (top bar, navigation bar, dialogs, dropdowns, panels).
 miuix-glass = { group = "top.yukonga.miuix.kmp", name = "miuix-glass-android", version.ref = "miuix" }
-miuix-glass-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-glass-icons-android", version.ref = "miuix" }
 miuix-preference = { group = "top.yukonga.miuix.kmp", name = "miuix-preference-android", version.ref = "miuix" }
-miuix-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-icons-android", version.ref = "miuix" }
+# Since 0.9.5-rc03 this replaces both miuix-icons and miuix-glass-icons: the variable symbol
+# set, reached as `MiuixIcons.Symbol.*`. The old ImageVector API is still available through
+# VariableSymbol.toImageVector().
+miuix-icons-symbol = { group = "top.yukonga.miuix.kmp", name = "miuix-icons-symbol-android", version.ref = "miuix" }
 material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 miuix-squircle = { group = "top.yukonga.miuix.kmp", name = "miuix-squircle-android", version.ref = "miuix" }
 material-color-utilities = { group = "com.materialkolor", name = "material-color-utilities", version.ref = "materialColorUtilities" }

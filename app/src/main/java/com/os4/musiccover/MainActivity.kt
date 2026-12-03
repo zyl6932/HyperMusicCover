@@ -76,8 +76,9 @@ import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.material.EdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.edgeStroke
@@ -452,7 +453,11 @@ private fun MainScreen(
         stringResource(R.string.tab_home),
         stringResource(R.string.tab_settings),
     )
-    val icons = listOf(MiuixIcons.Home, MiuixIcons.Settings)
+    // The symbol set is variable-weight vector data, not ImageVectors; the tab bars take
+    // ImageVectors, so materialise each one once instead of rebuilding it on every recomposition.
+    val icons = remember {
+        listOf(MiuixIcons.Symbol.HomeScreen.toImageVector(), MiuixIcons.Symbol.Settings.toImageVector())
+    }
 
     // The settings tab carries a dot while a release is waiting. The check runs once when the
     // app starts (see below); this only picks up its answer. `UpdateCheck.result` is a plain

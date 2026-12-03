@@ -39,7 +39,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.LocalDismissState
@@ -188,8 +189,9 @@ private fun TransitPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                                         module = ModuleBridge.queryAlive(context)
                                     }
                                 }) {
+                                val refreshIcon = remember { MiuixIcons.Symbol.Refresh.toImageVector() }
                                 Icon(
-                                    imageVector = MiuixIcons.Refresh,
+                                    imageVector = refreshIcon,
                                     contentDescription = stringResource(R.string.pickup_cloud_refresh),
                                     tint = if (module.alive && !syncing) {
                                         MiuixTheme.colorScheme.onBackground

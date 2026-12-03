@@ -18,7 +18,7 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
-import top.yukonga.miuix.kmp.icon.extended.Link
+import top.yukonga.miuix.kmp.icon.symbol.Link
 import androidx.compose.ui.graphics.vector.ImageVector
 import android.view.HapticFeedbackConstants
 import androidx.compose.ui.platform.LocalView
@@ -115,7 +115,8 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -355,6 +356,7 @@ private fun FpQuickPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                     target = null
                     dialog = if (config.firstOpen() == null) AddDialog.FULL else AddDialog.TYPE
                 }
+                val addIcon = remember { MiuixIcons.Symbol.Add.toImageVector() }
                 if (LocalOs4Ui.current) {
                     GlassFloatingActionButton(
                         modifier = Modifier.navigationBarsPadding(),
@@ -364,7 +366,7 @@ private fun FpQuickPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                         backdrop = LocalPageBackdrop.current,
                     ) {
                         Icon(
-                            MiuixIcons.Add,
+                            addIcon,
                             stringResource(R.string.fpquick_add_button),
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
@@ -374,7 +376,7 @@ private fun FpQuickPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                         modifier = Modifier.navigationBarsPadding(),
                         onClick = openAdd,
                     ) {
-                        Icon(MiuixIcons.Add, stringResource(R.string.fpquick_add_button), tint = Color.White)
+                        Icon(addIcon, stringResource(R.string.fpquick_add_button), tint = Color.White)
                     }
                 }
             }
@@ -698,7 +700,7 @@ private fun itemInfo(e: JSONObject): ItemInfo {
                 remember(key) { appIcon(context, pkg) })
         }
         "url" -> ItemInfo(e.optString("label").ifEmpty { e.optString("url") }, e.optString("url"), null,
-            MiuixIcons.Link)
+            remember { MiuixIcons.Symbol.Link.toImageVector() })
         else -> {
             val a = e.optString("a")
             ItemInfo(stringResource(actionLabel(a)), stringResource(R.string.fpquick_type_action),
