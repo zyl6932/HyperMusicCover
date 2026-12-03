@@ -307,27 +307,6 @@ object MiniPlayerRuntime {
                 }
             }.onFailure { Xp.w("MCMini: transient hold unavailable on $name: $it") }
         }
-        runCatching {
-            val cls = Xp.findClass(
-                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl",
-                classLoader)
-            Xp.hookAll("sysui.mini.stack_bottom", cls, "updateStackingBottomForMiui") { chain ->
-                val args = chain.args.toTypedArray()
-                val bottom = args.getOrNull(0) as? Float
-                if (bottom == null) chain.proceed() else {
-                    boundsInjector = WeakReference(chain.thisObject)
-                    boundsBottom = bottom
-                    args[0] = notificationBottom(chain.thisObject, bottom).also { boundsGiven = it }
-                    val result = chain.proceed(args)
-                    if (floorMoving) {
-                        floorMoving = false
-                        runCatching { Xp.getObjectField(chain.thisObject, "layout") as? View }
-                            .getOrNull()?.let(::restack)
-                    }
-                    result
-                }
-            }
-        }.onFailure { Xp.w("MCMini: stacking bottom hook unavailable, cards may meet a lifted row: $it") }
         MiniPlayerScene.install(classLoader)
         runCatching { installMaterial(classLoader) }.onFailure { Xp.w("MCMini: island material unavailable: $it") }
         runCatching { installAodDim(classLoader) }
@@ -426,73 +405,6 @@ object MiniPlayerRuntime {
             .invoke(null, context) as android.graphics.Rect
         return android.graphics.Rect(rect).takeUnless { it.isEmpty }
     }
-
-    /**
-     * The keyguard's stack piles its cards down to a bottom SystemUI gives it
-     * (NotificationStackScrollLayoutControllerInjectorImpl.updateStackingBottomForMiui, from the
-     * notification container's bounds) - on this phone 2257, a fixed distance above the screen's
-     * foot, the sensor nowhere in it. The row lifted off a low sensor went up into that room, and
-     * the media card at the bottom of the pile drew over it. So that bottom is kept above the
-     * lifted row: the pile, the list's scroll range and the stack's touches all read it. Only on
-     * the lock screen - the shade takes the same bottom, and floored there lost the touches and
-     * the scroll below the floor - and kept while the lift is on, the row shown or not: a floor
-     * that came and went with the row moved every card on the lock screen with it.
-     */
-    private var boundsInjector: WeakReference<Any>? = null
-    /** The bottom SystemUI gave last, and what it was given instead; NaN until it gave one. */
-    private var boundsBottom = Float.NaN
-    private var boundsGiven = Float.NaN
-    /** The bottom was given again for the lift: the stack is laid out again, animated, once it has it. */
-    private var floorMoving = false
-
-    /** Asked inside SystemUI's own call: anything going wrong gives SystemUI's bottom back. */
-    private fun notificationBottom(injector: Any, bottom: Float): Float = runCatching {
-        if (!showingKeyguardNotifications(injector)) return@runCatching bottom
-        val floor = live().firstNotNullOfOrNull { it.stackFloor() } ?: return@runCatching bottom
-        min(bottom, floor)
-    }.getOrElse {
-        Xp.w("MCMini: notification bottom left to SystemUI: $it")
-        bottom
-    }
-
-    /** SystemUI's own test in updateStackingBottomForMiui for the stack being the lock screen's. */
-    private fun showingKeyguardNotifications(injector: Any): Boolean {
-        val lazy = Xp.getObjectField(injector, "notifContainerViewModel")
-        val model = Xp.callMethod(lazy!!, "get")
-        return Xp.callMethod(Xp.callMethod(model!!, "isShowingKeyguardNotification")!!, "getValue") == true
-    }
-
-    /** The lift's floor, or the lack of one, given to SystemUI if it is not what it has. */
-    internal fun checkStackFloor() {
-        val injector = boundsInjector?.get() ?: return
-        if (boundsBottom.isNaN()) return
-        if (kotlin.math.abs(notificationBottom(injector, boundsBottom) - boundsGiven) < 1f) return
-        floorMoving = true
-        runCatching { Xp.callMethod(injector, "updateStackingBottomForMiui", boundsBottom) }
-            .onFailure { floorMoving = false; Xp.w("MCMini: notification bottom not given again: $it") }
-        Xp.log("MCMini: notification bottom ${boundsBottom.toInt()} -> ${boundsGiven.toInt()}")
-    }
-
-    /**
-     * The stack laid out again for a new bottom, as for a new top padding: its own animation
-     * (the top padding event takes every row to its new place). Only the field is set otherwise,
-     * and the rows stayed where they were until something else moved them.
-     */
-    private fun restack(stack: View) {
-        runCatching {
-            if (Xp.getObjectField(stack, "mAnimationsEnabled") == true && Xp.getObjectField(stack, "mIsExpanded") == true) {
-                Xp.setBooleanField(stack, "mTopPaddingNeedsAnimation", true)
-                Xp.setBooleanField(stack, "mNeedsAnimation", true)
-            }
-        }.onFailure { Xp.log("MCMini: stack moves to its new bottom unanimated: $it") }
-        runCatching { Xp.callMethod(stack, "requestChildrenUpdate") }
-            .onFailure { Xp.w("MCMini: stack not laid out for its new bottom: $it") }
-    }
-
-    /** For `op fod`. */
-    private fun describeStackFloor(): String =
-        "notifBottom sysui=${boundsBottom.toInt()} given=${boundsGiven.toInt()}" +
-            (if (boundsInjector?.get() == null) " (not given yet)" else "")
 
     /**
      * Bumped whenever the card is dressed differently; part of the pill's appearance key. Not on
@@ -1697,8 +1609,7 @@ object MiniPlayerRuntime {
         fodReadAt = 0L
         val rows = live()
         rows.forEach { it.relayout() }
-        checkStackFloor()
-        return note + "probe=${fodProbe ?: "off"} || " + describeStackFloor() + " || " +
+        return note + "probe=${fodProbe ?: "off"} || " +
             rows.joinToString(" || ") { it.describeFingerprint() }.ifEmpty { "no controller" }
     }
 

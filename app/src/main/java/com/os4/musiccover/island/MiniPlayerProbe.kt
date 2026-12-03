@@ -83,11 +83,12 @@ internal class MiniPlayerProbe(private val c: MiniPlayerController) {
             (if (h == null) "none" else "v=${h.visibility} a=${h.alpha} ta=${h.transitionAlpha}") +
             " last=[${c.lastPresentationLog}] || land: " + c.landTrace.joinToString(" ; ")
     }
-    /** For `op fod`: the sensor as the row sees it, and where the row is. */
+    /** For `op fod`: the sensor as the row sees it, the cards' bottom, and where the row is. */
     fun describeFingerprint(): String {
         val fod = c.fingerprintInHost()
         val rest = c.pillRest(c.smallKey != null)
-        return "sensor(host)=${fod ?: "none"} row centre=${rest?.centerY} height=${rest?.height}" +
+        return "sensor(host)=${fod ?: "none"} cards bottom=${c.stackHost.notificationBottomOnScreen()}" +
+            " row centre=${rest?.centerY} height=${rest?.height}" +
             " lifted=${if (c.fodLiftedTo.isNaN()) "never" else c.fodLiftedTo}" +
             " liftPx=${c.fodLiftPx.toInt()}"
     }

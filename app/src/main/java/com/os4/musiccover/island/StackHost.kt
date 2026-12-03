@@ -1025,6 +1025,20 @@ internal class StackHost(
         Xp.callMethod(Xp.getObjectField(helper, "notifContainerViewModel"), "get")
     }.getOrNull()
 
+    /**
+     * The keyguard's notification bottom on screen (MiuiKeyguardRepositoryImpl.
+     * notificationBottomOnKeyguard): where the stack lays its lowest row. The system works it out
+     * from the sensor (KeyguardPanelViewController.nsslLockYPosition) - and the lift reads it so
+     * the row of islands goes above the cards instead of the stack being pushed below the touch
+     * line (FOD_LIFT). Null unread or unset; 0 is the repository's "no keyguard stack".
+     */
+    fun notificationBottomOnScreen(): Float? = runCatching {
+        val model = containerModel() ?: return null
+        val repo = Xp.callMethod(Xp.getObjectField(model, "keyguardRepository"), "get")
+        val flow = Xp.callMethod(repo, "getNotificationBottomOnKeyguard")
+        (Xp.callMethod(flow, "getValue") as Number).toFloat().takeIf { it > 0f }
+    }.getOrNull()
+
     /** The keyguard stack's state - NUMBER, STACK or LIST (KeyguardNotificationState); null unread. */
     private fun stackState(model: Any? = containerModel()): String? = runCatching {
         (Xp.callMethod(Xp.callMethod(model ?: return null, "getCurrentsStackState"), "getValue") as Enum<*>).name
