@@ -31,6 +31,10 @@ import java.util.Arrays;
  *   full screen  -> the wallpaper process (op vidtex), which draws it into the lock wallpaper's
  *                   own frame so the clock glass and the card blur see it - see WallpaperVideo
  *
+ * Both read the shared copy under SHARE_DIR, not the cache: on a build whose SystemUI runs as the
+ * system uid the cache is system_app_data_file, which mediaextractor and mediaserver may not read
+ * (issue #167). The shared directory is theme_data_file, which they may.
+ *
  * The still is what shows until a video is ready, and whenever there is none. Off by default;
  * downloads only on an unmetered network unless Settings.MOTION_ON_DATA. Cached videos play on any network.
  */
@@ -216,17 +220,23 @@ public final class MotionCover {
         sPlayingFile = f.getPath();
         sPlayingCard = card;
         f.setLastModified(System.currentTimeMillis());   // the cache's LRU clock
-        if (card) {
-            CardVideo.load(ctx, f.getPath());
-            return;
-        }
-        // The wallpaper process has another uid; it reads from the directory the composed
-        // covers already go through, written beside the target and renamed over it.
+        // Both covers read the video in another process: the wallpaper for full screen, and
+        // mediaextractor and mediaserver for the square. On builds where SystemUI runs as the
+        // system uid its own files are system_app_data_file, which neither may read, so the
+        // square gets the same copy the wallpaper reads - the shared directory is
+        // theme_data_file and both may read it (2026-12-03, issue #167). The cache stays
+        // what the LRU clock and the album comparison are about.
         io().post(() -> {
             String shared = share(f);
-            if (shared == null) return;
             Main.main().post(() -> {
-                if (!f.getPath().equals(sPlayingFile) || sPlayingCard) return;
+                if (!f.getPath().equals(sPlayingFile) || sPlayingCard != card) return;
+                if (card) {
+                    // A copy that failed leaves the square unreadable there; the still shows,
+                    // as it did before the fix.
+                    CardVideo.load(ctx, shared != null ? shared : f.getPath());
+                    return;
+                }
+                if (shared == null) return;
                 Intent i = new Intent("com.os4.musiccover.WPROBE");
                 i.setPackage("com.miui.miwallpaper");
                 i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
@@ -263,6 +273,8 @@ public final class MotionCover {
 
     private static String share(File f) {
         try {
+            File dir = new File(CoverPush.SHARE_DIR);
+            if (!dir.isDirectory()) dir.mkdirs();
             File dst = new File(CoverPush.SHARE_DIR, SHARED_NAME);
             File tmp = new File(CoverPush.SHARE_DIR, SHARED_NAME + ".tmp");
             try (java.io.FileInputStream in = new java.io.FileInputStream(f);
