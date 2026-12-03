@@ -2275,6 +2275,9 @@ internal class MiniPlayerController(
         if (Looper.myLooper() != Looper.getMainLooper()) { scheduleRefresh(); return }
         if (destroyed) return
         runCatching { refreshUnsafe() }.onFailure { Xp.w("MCMini: refresh failed: $it") }
+        // The lift switched on or off in the settings comes here, not to position().
+        runCatching { MiniPlayerRuntime.checkStackFloor() }
+            .onFailure { Xp.w("MCMini: notification bottom check failed: $it") }
     }
 
     /** One refresh on the next turn of the main loop, however many ask for it before then. */
@@ -2892,15 +2895,16 @@ internal class MiniPlayerController(
 
     /**
      * The row's centre moved up off the fingerprint sensor where the two would meet
-     * (MiniPlayerRuntime.fingerprintArea, #66), and up off the keyguard's cards where the
-     * sensor's own room is not enough: the stack lays its lowest row at its notification
-     * bottom, which on a low sensor is above the row (KeyguardPanelViewController.
-     * nsslLockYPosition). The row goes above both, and the stack is left alone - pushing its
-     * bottom up instead put the cards below the stack's own touch line, and a swipe that began
-     * there never reached the stack (fold and unfold both dead, 2026-12-03). Only the span
-     * between the buttons counts across: the row never reaches past them. Under a switch
-     * (MiniPlayerConfig.FOD_LIFT); off, the row stays put and only the touches that start on
-     * the sensor are still left to it.
+     * (MiniPlayerRuntime.fingerprintArea, #66); the torch and camera stay where they are. Only
+     * the span between the buttons counts across: the row never reaches past them. Under a
+     * switch (MiniPlayerConfig.FOD_LIFT); off, the row stays put and only the touches that start
+     * on the sensor are still left to it.
+     *
+     * The keyguard's cards are kept above the lifted row by the stack's own bottom and the
+     * keyguard's lock Y ([stackFloor], MiniPlayerRuntime.applyKeyguardLockY) - both moved by the
+     * same amount, so the list, the fold and the count all read one value. The row is not laid
+     * out against the cards: their bottom is what those two values move, and reading it here
+     * would climb a little on every relayout.
      */
     private fun liftOffFingerprint(centerY: Float, height: Int, l: FloatArray?, r: FloatArray?): Float {
         if (!config.optBoolean(MiniPlayerConfig.FOD_LIFT, true)) return centerY
@@ -2912,18 +2916,13 @@ internal class MiniPlayerController(
         val top = centerY - height / 2f
         val bottom = centerY + height / 2f
         if (bottom + margin <= fod.top || top - margin >= fod.bottom) return centerY
-        val offSensor = fod.top - margin - height / 2f
-        // The cards' bottom in the host's coordinates, as the sensor's own rect is.
-        val at = IntArray(2).also(host::getLocationOnScreen)
-        val offCards = stackHost.notificationBottomOnScreen()
-            ?.let { it - at[1] - margin - height / 2f }
-        // Whichever goes higher: clear of the sensor, and clear of the cards under it.
-        val lifted = if (offCards != null) min(offSensor, offCards) else offSensor
+        // Off the sensor only: the cards are kept off by the stack's bottom and the keyguard's
+        // lock Y (stackFloor, applyKeyguardLockY). Reading their bottom here would chase the
+        // value the lift itself moves, and the row would climb on every relayout.
+        val lifted = fod.top - margin - height / 2f
         if (lifted != fodLiftedTo) {
             fodLiftedTo = lifted
-            Xp.log("MCMini: row lifted off the fingerprint sensor $fod" +
-                " (cards bottom ${offCards?.let { (it + margin + height / 2f).toInt() } ?: "unread"}):" +
-                " centre $centerY -> $lifted")
+            Xp.log("MCMini: row lifted off the fingerprint sensor $fod: centre $centerY -> $lifted")
         }
         return min(centerY, lifted)
     }
@@ -2935,6 +2934,42 @@ internal class MiniPlayerController(
      * nothing lifts it. From the last layout, as [pillRest] worked it out.
      */
     var fodLiftPx = 0f
+
+    /**
+     * Where the keyguard's notifications must end for the row lifted off the sensor - the lifted
+     * row's top less the same margin it keeps from the sensor - in the stack's own coordinates,
+     * as SystemUI's stacking bottom is; null with the row not lifted (MiniPlayerRuntime.
+     * notificationBottom). Whether the row is shown does not count.
+     */
+    fun stackFloor(): Float? {
+        if (host.width <= 0 || host.height <= 0) return null
+        if (!config.optBoolean(MiniPlayerConfig.FOD_LIFT, true)) return null
+        val l = if (placesRow(left)) restCentre(left) else null
+        val r = if (placesRow(right)) restCentre(right) else null
+        val height = dp(MiniPlayerConfig.visibleHeightDp(config.toString()))
+        val natural = rowCentreY(l, r, height)
+        val lifted = clearOfFingerprint(natural, height, l, r)
+        if (lifted >= natural) return null
+        val stackTop = stackTopInHost() ?: return null
+        return lifted - height / 2f - dp(FOD_MARGIN_DP) - stackTop
+    }
+
+    /** [stackFloor] in the host's coordinates, as the keyguard's notification bottom is. */
+    fun stackFloorScreen(): Float? = stackFloor()?.let { it + (stackTopInHost() ?: 0f) }
+
+    /**
+     * The stack's top in the host, as laid out: SystemUI's bottom is a layout position, and the
+     * swipes and the unlock translate the stack's parents.
+     */
+    private fun stackTopInHost(): Float? {
+        var v: View = stackHost.notificationStack() ?: return null
+        var y = 0f
+        while (v !== host) {
+            y += v.top
+            v = v.parent as? View ?: return null
+        }
+        return y
+    }
 
     /** The sensor in the host's coordinates, or null. */
     fun fingerprintInHost(): android.graphics.Rect? {
@@ -2969,6 +3004,8 @@ internal class MiniPlayerController(
     }
 
     override fun position() {
+        // The buttons laid out again may have moved the floor; the pill need not be up for it.
+        runCatching { MiniPlayerRuntime.checkStackFloor() }
         val view = player ?: return
         if (view.visibility != View.VISIBLE || spreadMotion.spread != null) return
         val small = smallKey != null

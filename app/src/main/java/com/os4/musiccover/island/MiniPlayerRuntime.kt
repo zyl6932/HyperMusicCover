@@ -307,6 +307,27 @@ object MiniPlayerRuntime {
                 }
             }.onFailure { Xp.w("MCMini: transient hold unavailable on $name: $it") }
         }
+        runCatching {
+            val cls = Xp.findClass(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl",
+                classLoader)
+            Xp.hookAll("sysui.mini.stack_bottom", cls, "updateStackingBottomForMiui") { chain ->
+                val args = chain.args.toTypedArray()
+                val bottom = args.getOrNull(0) as? Float
+                if (bottom == null) chain.proceed() else {
+                    boundsInjector = WeakReference(chain.thisObject)
+                    boundsBottom = bottom
+                    args[0] = notificationBottom(chain.thisObject, bottom).also { boundsGiven = it }
+                    val result = chain.proceed(args)
+                    if (floorMoving) {
+                        floorMoving = false
+                        runCatching { Xp.getObjectField(chain.thisObject, "layout") as? View }
+                            .getOrNull()?.let(::restack)
+                    }
+                    result
+                }
+            }
+        }.onFailure { Xp.w("MCMini: stacking bottom hook unavailable, cards may meet a lifted row: $it") }
         MiniPlayerScene.install(classLoader)
         runCatching { installMaterial(classLoader) }.onFailure { Xp.w("MCMini: island material unavailable: $it") }
         runCatching { installAodDim(classLoader) }
@@ -405,6 +426,201 @@ object MiniPlayerRuntime {
             .invoke(null, context) as android.graphics.Rect
         return android.graphics.Rect(rect).takeUnless { it.isEmpty }
     }
+
+    /**
+     * The keyguard's stack piles its cards down to a bottom SystemUI gives it
+     * (NotificationStackScrollLayoutControllerInjectorImpl.updateStackingBottomForMiui, from the
+     * notification container's bounds) - on this phone 2257, a fixed distance above the screen's
+     * foot, the sensor nowhere in it. The row lifted off a low sensor went up into that room, and
+     * the media card at the bottom of the pile drew over it. So that bottom is kept above the
+     * lifted row, on the lock screen only and while the lift is on (see stackFloor).
+     *
+     * The stack is not the only reader of that place: the list's position, the fold into the count
+     * and the count's own place are worked out from notificationBottomOnKeyguard, which comes from
+     * MiuiKeyguardRepositoryImpl.nsslLockYPosition - another value the sensor sets. Pressing one
+     * and not the other left the two 171px apart: the list stopped short and the cards overlapped
+     * the row (2026-12-03). applyKeyguardLockY keeps the pair on one value.
+     */
+    private var boundsInjector: WeakReference<Any>? = null
+    /** The bottom SystemUI gave last, and what it was given instead; NaN until it gave one. */
+    private var boundsBottom = Float.NaN
+    private var boundsGiven = Float.NaN
+    /** The bottom was given again for the lift: the stack is laid out again, animated, once it has it. */
+    private var floorMoving = false
+    /** The lift's floor in the host's coordinates, as the keyguard's bottom is; NaN not lifted. */
+    private var floorScreen = Float.NaN
+
+    /** Asked inside SystemUI's own call: anything going wrong gives SystemUI's bottom back. */
+    private fun notificationBottom(injector: Any, bottom: Float): Float = runCatching {
+        if (!showingKeyguardNotifications(injector)) return@runCatching bottom
+        val floor = live().firstNotNullOfOrNull { it.stackFloor() } ?: return@runCatching bottom
+        min(bottom, floor)
+    }.getOrElse {
+        Xp.w("MCMini: notification bottom left to SystemUI: $it")
+        bottom
+    }
+
+    /** SystemUI's own test in updateStackingBottomForMiui for the stack being the lock screen's. */
+    private fun showingKeyguardNotifications(injector: Any): Boolean {
+        val lazy = Xp.getObjectField(injector, "notifContainerViewModel")
+        val model = Xp.callMethod(lazy!!, "get")
+        return Xp.callMethod(Xp.callMethod(model!!, "isShowingKeyguardNotification")!!, "getValue") == true
+    }
+
+    /** The lift's floor, or the lack of one, given to SystemUI if it is not what it has. */
+    internal fun checkStackFloor() {
+        val injector = boundsInjector?.get()
+        // Where the row wants the keyguard's bottom, in the host's coordinates. From the row's
+        // place, never from what SystemUI last gave this stack: the bottom we give it comes back
+        // as the keyguard's own bottom, and reading that back made the press chase itself. Only
+        // while the keyguard's notifications are the ones on screen - the shade and the unlocked
+        // screen keep their own bottom, and the lock Y must go back with it.
+        floorScreen = if (injector != null && !boundsBottom.isNaN() &&
+            showingKeyguardNotifications(injector)) {
+            live().firstNotNullOfOrNull { it.stackFloorScreen() } ?: Float.NaN
+        } else Float.NaN
+        if (injector == null || boundsBottom.isNaN()) {
+            applyKeyguardLockY()
+            return
+        }
+        if (kotlin.math.abs(notificationBottom(injector, boundsBottom) - boundsGiven) < 1f) {
+            applyKeyguardLockY()
+            return
+        }
+        floorMoving = true
+        runCatching { Xp.callMethod(injector, "updateStackingBottomForMiui", boundsBottom) }
+            .onFailure { floorMoving = false; Xp.w("MCMini: notification bottom not given again: $it") }
+        Xp.log("MCMini: notification bottom ${boundsBottom.toInt()} -> ${boundsGiven.toInt()}")
+        applyKeyguardLockY()
+    }
+
+    /**
+     * The stack laid out again for a new bottom, as for a new top padding: its own animation
+     * (the top padding event takes every row to its new place). Only the field is set otherwise,
+     * and the rows stayed where they were until something else moved them.
+     */
+    private fun restack(stack: View) {
+        runCatching {
+            if (Xp.getObjectField(stack, "mAnimationsEnabled") == true && Xp.getObjectField(stack, "mIsExpanded") == true) {
+                Xp.setBooleanField(stack, "mTopPaddingNeedsAnimation", true)
+                Xp.setBooleanField(stack, "mNeedsAnimation", true)
+            }
+        }.onFailure { Xp.log("MCMini: stack moves to its new bottom unanimated: $it") }
+        runCatching { Xp.callMethod(stack, "requestChildrenUpdate") }
+            .onFailure { Xp.w("MCMini: stack not laid out for its new bottom: $it") }
+    }
+
+    /** The nsslLockYPosition we wrote for the lift (three ints). */
+    private var nsslYSet: IntArray? = null
+    /** The system's own lock Y and keyguard bottom when the lift first needed them. */
+    private var lockYBase: IntArray? = null
+    private var lockYBaseBottom = Float.NaN
+
+    /** For `op fod`: why the last [applyKeyguardLockY] left with what it left. */
+    @Volatile private var lockYWhy = "not run"
+
+    /**
+     * The system's own keyguard lock Y (nsslLockYPosition: first is the low-sensor flag's place,
+     * second the keyguard's lock Y, third the affordance height) moved down by as much as the
+     * stack's bottom is pressed for the lift. Everything the list and the fold work out -
+     * notificationBottomOnKeyguard, the N-count line, the clock's smallest - reads it, so pressing
+     * only the stack's bottom left the two apart (see boundsInjector). The press is measured
+     * against the value SystemUI had when the lift began and the row's own floor ([floorScreen]),
+     * never against the bottom SystemUI last gave this stack: that bottom comes back as the
+     * keyguard's own, and measuring against it made the press chase itself (the lock screen
+     * shivered, 2026-12-03). Written only when the target differs; the value is read back and
+     * rebuilt by reflection, as SystemUI's Triple class is not necessarily this module's.
+     */
+    private fun applyKeyguardLockY() {
+        runCatching {
+            if (floorScreen.isNaN()) { restoreLockY(); return@runCatching }
+            val flow = keyguardLockYFlow() ?: run { lockYWhy = "no flow"; return@runCatching }
+            val mutable = runCatching { Xp.getObjectField(flow, "\$\$delegate_0") }.getOrNull() ?: flow
+            val nowObj = runCatching { Xp.callMethod(mutable, "getValue") }.getOrNull()
+                ?: run { lockYWhy = "no value"; return@runCatching }
+            val now = lockYInts(nowObj) ?: run { lockYWhy = "not a triple: " + nowObj.javaClass; return@runCatching }
+            if (lockYBase == null) {
+                lockYBase = now
+                lockYBaseBottom = keyguardBottomNow() ?: now[1].toFloat()
+            }
+            val base = lockYBase!!
+            val d = (lockYBaseBottom - floorScreen).toInt()
+            if (d <= 0) { restoreLockY(); return@runCatching }
+            val target = intArrayOf(
+                if (base[0] != 0) base[0] - d else 0,
+                base[1] - d,
+                base[2])
+            if (now.contentEquals(target)) { lockYWhy = "already ${target.joinToString()}"; return@runCatching }
+            setLockY(mutable, nowObj, target)
+            nsslYSet = target
+            lockYWhy = "${base.joinToString()} -> ${target.joinToString()} (pressed $d)"
+            Xp.log("MCMini: keyguard lock y ${base[1]} -> ${target[1]} (bottom pressed $d)")
+        }.onFailure { lockYWhy = "failed: $it"; Xp.w("MCMini: keyguard lock y not moved with the lift: $it") }
+    }
+
+    /** The lift ended: SystemUI's own lock Y back, and the base forgotten for the next one. */
+    private fun restoreLockY() {
+        val base = lockYBase ?: run { lockYWhy = "not lifted"; return }
+        lockYBase = null
+        lockYBaseBottom = Float.NaN
+        nsslYSet = null
+        runCatching {
+            val flow = keyguardLockYFlow() ?: return@runCatching
+            val mutable = runCatching { Xp.getObjectField(flow, "\$\$delegate_0") }.getOrNull() ?: flow
+            val nowObj = runCatching { Xp.callMethod(mutable, "getValue") }.getOrNull() ?: return@runCatching
+            val now = lockYInts(nowObj) ?: return@runCatching
+            if (!now.contentEquals(base)) setLockY(mutable, nowObj, base)
+            lockYWhy = "restored ${base.joinToString()}"
+        }.onFailure { lockYWhy = "restore failed: $it" }
+    }
+
+    private fun setLockY(mutable: Any, template: Any, ints: IntArray) {
+        val ctor = template.javaClass.getConstructor(Any::class.java, Any::class.java, Any::class.java)
+        Xp.callMethod(mutable, "setValue", ctor.newInstance(ints[0], ints[1], ints[2]))
+    }
+
+    private fun lockYInts(obj: Any): IntArray? = runCatching {
+        intArrayOf(
+            (Xp.callMethod(obj, "getFirst") as Number).toInt(),
+            (Xp.callMethod(obj, "getSecond") as Number).toInt(),
+            (Xp.callMethod(obj, "getThird") as Number).toInt())
+    }.getOrNull()
+
+    /**
+     * The repository's nsslLockYPosition (the flow notificationBottomOnKeyguard is combined
+     * from), or the panel's own where the repository cannot be reached.
+     */
+    private fun keyguardLockYFlow(): Any? = runCatching {
+        val stack = stackForProbe() ?: return null
+        val controller = Xp.getObjectField(stack, "mController")
+        val injector = Xp.getObjectField(controller, "mNsslControllerInjector")
+        val helper = Xp.getObjectField(injector, "numStateTouchHelper")
+        val model = Xp.callMethod(Xp.getObjectField(helper, "notifContainerViewModel"), "get")
+        val repo = Xp.callMethod(Xp.getObjectField(model, "keyguardRepository"), "get")
+        val own = runCatching { Xp.getObjectField(repo, "nsslLockYPosition\$delegate") }.getOrNull()
+        if (own != null) return Xp.callMethod(own, "getValue")
+        val panel = Xp.callMethod(Xp.getObjectField(repo, "keyguardPanelViewController"), "get")
+        Xp.callMethod(Xp.getObjectField(panel, "nsslLockYPosition\$delegate"), "getValue")
+    }.getOrNull()
+
+    /** The repository's keyguard notification bottom (screen px) as it stands. */
+    private fun keyguardBottomNow(): Float? = runCatching {
+        val stack = stackForProbe() ?: return null
+        val controller = Xp.getObjectField(stack, "mController")
+        val injector = Xp.getObjectField(controller, "mNsslControllerInjector")
+        val helper = Xp.getObjectField(injector, "numStateTouchHelper")
+        val model = Xp.callMethod(Xp.getObjectField(helper, "notifContainerViewModel"), "get")
+        val repo = Xp.callMethod(Xp.getObjectField(model, "keyguardRepository"), "get")
+        val flow = Xp.callMethod(repo, "getNotificationBottomOnKeyguard")
+        (Xp.callMethod(flow, "getValue") as Number).toFloat().takeIf { it > 0f }
+    }.getOrNull()
+
+    /** For `op fod`. */
+    private fun describeStackFloor(): String =
+        "notifBottom sysui=${boundsBottom.toInt()} given=${boundsGiven.toInt()}" +
+            " floor=${floorScreen.toInt()}" +
+            " lockY=${nsslYSet?.joinToString() ?: "none"} ($lockYWhy)" +
+            (if (boundsInjector?.get() == null) " (not given yet)" else "")
 
     /**
      * Bumped whenever the card is dressed differently; part of the pill's appearance key. Not on
@@ -1609,7 +1825,8 @@ object MiniPlayerRuntime {
         fodReadAt = 0L
         val rows = live()
         rows.forEach { it.relayout() }
-        return note + "probe=${fodProbe ?: "off"} || " +
+        checkStackFloor()
+        return note + "probe=${fodProbe ?: "off"} || " + describeStackFloor() + " || " +
             rows.joinToString(" || ") { it.describeFingerprint() }.ifEmpty { "no controller" }
     }
 
