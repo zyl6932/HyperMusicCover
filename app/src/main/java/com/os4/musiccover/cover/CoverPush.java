@@ -1464,18 +1464,24 @@ public final class CoverPush {
      * a wallpaper process that already put this picture up lets it pass; one that could not
      * (restarted, the kept picture let go) takes the push as it always did.
      */
+    private static boolean hasActiveKeptCover() {
+        String key = sKeptKey;
+        if (key.isEmpty() || !Main.sWpComposes || Main.sVideoWallpaper || Main.keepsWallpaper()) {
+            return false;
+        }
+        if (android.os.SystemClock.uptimeMillis() >= sKeptUntil) return false;
+        boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;
+        if (!layoutKey(Main.sScreenW, Main.sScreenH, card).equals(sKeptLayout)) return false;
+        String title = sKeptTitle;
+        return title != null && title.equals(Main.watchedTitle());
+    }
+
     public static void sendKeptFirst() {
         Context ctx = Main.sAppCtx;
         if (ctx == null || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return;
+        if (!hasActiveKeptCover()) return;
         String key = sKeptKey;
-        if (key.isEmpty() || !Main.sWpComposes || Main.sVideoWallpaper || Main.keepsWallpaper()) {
-            return;
-        }
-        if (android.os.SystemClock.uptimeMillis() >= sKeptUntil) return;
         boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;
-        if (!layoutKey(Main.sScreenW, Main.sScreenH, card).equals(sKeptLayout)) return;
-        String title = sKeptTitle;
-        if (title == null || !title.equals(Main.watchedTitle())) return;
         try {
             Intent out = wallpaperIntent("art");
             out.putExtra("cardmode", card);
@@ -1661,6 +1667,15 @@ public final class CoverPush {
                 }
                 Main.sCtTries = attempt + 1;
                 Main.sCtArt = android.os.SystemClock.uptimeMillis();
+                // If every source failed (e.g. ENOENT artwork URI and no card thumbnail) and no
+                // cover is up on the wallpaper, release cover mode so the clock does not stay
+                // collapsed with nothing behind it.
+                if (art == null && sArtPrint == 0 && !Main.keepsWallpaper() && !hasActiveKeptCover()) {
+                    Xp.log(Main.TAG + "pushart: no album art after " + Main.sCtTries
+                            + " tries, aborting cover mode");
+                    Main.abortMissingCoverArt(gen);
+                    return;
+                }
                 pushArtToWallpaper(ctx, true, art);
             }
         }, attempt == 0 ? 0L : ART_RETRY_MS);
