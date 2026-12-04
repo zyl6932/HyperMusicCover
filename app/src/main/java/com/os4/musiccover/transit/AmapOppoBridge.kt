@@ -5,6 +5,8 @@ import android.content.ContentProviderClient
 import android.content.ContentResolver
 import android.os.Bundle
 import org.json.JSONObject
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -18,11 +20,17 @@ import java.util.concurrent.atomic.AtomicInteger
  * at all - measured on 2026-10-06 with this bridge taken out: `bizBegin(113)` and `bizBegin(103)`,
  * 103's cards, and not one 113 message. With it in, every 113 message the 10-05 ride and the
  * walking tests carried came through. So the OPPO intelligent card (bizType 10200,
- * thid_sdk_template_oppo_intelligent, class il3 in 17.00.0.2005) is made into that device:
+ * thid_sdk_template_oppo_intelligent; `LiveCardOppoIntelligentTemplate` since 17.03, obfuscated
+ * as `il3` in 17.00.0.2005) is made into that device:
  *
- *  - its device config is put into every channel's device list (`xn0.a`), and `bizBegin(10200)`
- *    is called beside every channel the script opens, with the begin data an OPPO's script sends;
- *  - il3's provider and intent are set before its own isSupport asks (`arm`);
+ *  - its `BizDeviceConfig` is appended to bizType 113's device list in `BizDeviceConfigManager`
+ *    (obfuscated as `xn0` in 17.00), returning a fresh list so the factory's cached list is never
+ *    mutated. On 17.03+, `AMapDeviceManager` connects and disconnects the injected device on
+ *    bizType 113's own `bizBegin`/`bizEnd` lifecycle directly, so no separate `bizBegin(10200)`
+ *    call is needed. Legacy builds where `NativesModuleWearable.bizBegin` still accepts an
+ *    `IWearableService` keep the sibling `bizBegin(10200)` path as a fallback;
+ *  - the card's provider and intent are armed before `isSupport` checks them (`arm`), via its
+ *    public `onReceiveBizBeginData` method with a legacy field fallback;
  *  - the provider it then reaches for, IntelligentIntent (SceneService's on ColorOS), is stood in
  *    for: an acquire that would return null gets a client for Settings' provider instead, and the
  *    calls on that client are answered here, the way SceneService answers them, never reaching
@@ -43,8 +51,16 @@ internal object AmapOppoBridge {
     private const val CODE_UNSUPPORTED = 1003
     private const val WEARABLE = "com.amap.bundle.wearable.ajx.NativesModuleWearable"
     private const val WEARABLE_SERVICE = "com.amap.bundle.wearable.WearableService"
-    private const val OPPO_CARD = "il3"
-    private const val BIZ_TABLE = "xn0"
+    private val OPPO_CARDS = arrayOf(
+        "com.amap.bundle.wearable.connect.template.oppo.intelligent.LiveCardOppoIntelligentTemplate",
+        "il3",
+    )
+    private val BIZ_TABLES = arrayOf(
+        "com.amap.bundle.wearable.connect.config.BizDeviceConfigManager",
+        "xn0",
+    )
+    private const val BIZ_DEVICE_CONFIG = "com.amap.bundle.wearable.connect.config.BizDeviceConfig"
+    private const val LIVE_BIZ = 113
     private const val OPPO_BIZ = 10200
     private const val OPPO_DEVICE = "thid_sdk_template_oppo_intelligent"
     private const val PROVIDER = "IntelligentIntent"
@@ -58,6 +74,7 @@ internal object AmapOppoBridge {
     private val bridging = AtomicBoolean(false)
     private val bridged = LinkedHashMap<String, String>()
     @Volatile private var oppoCard: Class<*>? = null
+    @Volatile private var configLookup: Method? = null
     @Volatile private var oppoConfig: Any? = null
     private val acquires = AtomicInteger()
     private val shares = AtomicInteger()
@@ -104,10 +121,10 @@ internal object AmapOppoBridge {
         } catch (t: Throwable) {
             Xp.w(TAG + "hooks failed: " + t)
         }
+        bridgeOppo(cl)
         try {
             val service = Xp.findClass(WEARABLE_SERVICE, cl)
-            bridgeOppo(service, cl)
-            // The card's channel goes when the script's does.
+            // Legacy 17.00 path: the card's sibling 10200 channel closes when the script's does.
             Xp.hookAll("amap.bridge.biz_end", service, "bizEnd") { chain ->
                 if (bridging.get()) return@hookAll chain.proceed()
                 val biz = chain.args.firstOrNull { it is Int } as Int?
@@ -172,57 +189,59 @@ internal object AmapOppoBridge {
         .apply { if (data != null) put("data", data) }
 
     /**
-     * The channel 高德's script never opens here. 高德's Java keeps the OPPO intelligent card
-     * (bizType 10200, thid_sdk_template_oppo_intelligent, il3) unconditional - `xn0`'s table maps
-     * it and `jl3.getConfig` hands it back for any phone - so a begin for it needs no machine
-     * check at all; only the script's decision is missing.
+     * Bridges the OPPO intelligent card (bizType 10200, thid_sdk_template_oppo_intelligent) into
+     * 高德's live transit channel (bizType 113).
      *
-     * Two halves, because the card on its own is a dead end:
-     *  - `bizBegin(10200)` is called beside every channel the script does begin, with the begin
-     *    data that sets the card's provider and intent (il3.onReceiveBizBeginData) and the intent
-     *    itself pre-armed on the instance (isSupport reads both before it will call at all). The
-     *    provider it then asks for is this module's own stand-in, so the card is supported here.
-     *  - the card's device config is put into the channel's own device list as well (`xn0.a`), so
-     *    every payload the script sends for the ride reaches the card too, in 高德's own words.
-     * What comes out is whatever 高德's script sends for a bus or subway ride, passed through the
-     * same path SceneService uses on an OPPO; the probe reports both halves.
+     * Since 17.03, 高德 keeps `com.amap.bundle.wearable.connect.*` unobfuscated and dispatches
+     * `NativesModuleWearable.bizBegin` straight to `AMapDeviceManager` (no `IWearableService`
+     * parameter). Injecting 10200's `BizDeviceConfig` into `BizDeviceConfigManager`'s lookup for
+     * bizType 113 lets `AMapDeviceManager` instantiate, probe (`isSupport`), connect, and later
+     * disconnect the card on 113's own lifecycle. Legacy builds (17.00, `il3`/`xn0`) whose module
+     * `bizBegin` still carries an `IWearableService` keep the sibling `bizBegin(10200)` path.
      */
-    private fun bridgeOppo(service: Class<*>, cl: ClassLoader) {
+    private fun bridgeOppo(cl: ClassLoader) {
         try {
-            oppoCard = Xp.findClass(OPPO_CARD, cl)
+            val card = findFirstClass(OPPO_CARDS, cl)
+                ?: throw IllegalArgumentException("no OPPO card class (${OPPO_CARDS.joinToString()})")
+            oppoCard = card
             hookOppoCard()
+            Xp.log(TAG + "OPPO card hooked: ${card.name}")
         } catch (t: Throwable) {
             Xp.w(TAG + "OPPO card hooks failed: $t")
         }
         try {
-            val table = Xp.findClass(BIZ_TABLE, cl)
-            for (m in table.declaredMethods) {
-                if (m.name != "a" || m.parameterTypes.size != 2 ||
-                    m.parameterTypes[0] != Integer.TYPE
-                ) continue
-                m.isAccessible = true
-                Xp.hook("amap.bridge.biz_table", m) { chain ->
-                    val out = chain.proceed()
-                    // Only a channel the bridge opened, and never 10200's own list.
-                    val biz = chain.args.firstOrNull { it is Int } as Int?
-                    if (biz != null && biz != OPPO_BIZ && out is MutableList<*>) inject(biz, out)
+            val table = findFirstClass(BIZ_TABLES, cl)
+                ?: throw IllegalArgumentException("no biz table class (${BIZ_TABLES.joinToString()})")
+            val lookup = findConfigLookup(table)
+                ?: throw IllegalArgumentException("no config lookup on ${table.name}")
+            configLookup = lookup
+            lookup.isAccessible = true
+            Xp.hook("amap.bridge.biz_table", lookup) { chain ->
+                val out = chain.proceed()
+                val biz = chain.args.firstOrNull { it is Int } as Int?
+                if (biz != null && biz != OPPO_BIZ && out is List<*>) {
+                    inject(biz, out, cl)
+                } else {
                     out
                 }
             }
+            Xp.log(TAG + "device table hooked: ${table.name}.${lookup.name}")
         } catch (t: Throwable) {
-            Xp.log(TAG + "device table not hooked: $t")
+            Xp.w(TAG + "device table not hooked: $t")
         }
-        // The script's own door: the AJX module's begin, on whichever object carries it - here the
-        // script's bizBegin never reaches WearableService itself, so the service is called directly.
+        // Legacy 17.00 path: only hook module begin when its signature actually carries an
+        // IWearableService parameter. In 17.03+ bizBegin takes (int, JsFunctionCallback, ...),
+        // where direct bizType 113 injection above handles the entire lifecycle.
         try {
             val module = Xp.findClass(WEARABLE, cl)
             val begins = module.declaredMethods.filter {
                 (it.name == "bizBegin" || it.name == "bizBeginWithData") &&
                     it.parameterTypes.firstOrNull() == Integer.TYPE
             }
+            var legacyArmed = 0
             for (begin in begins) {
+                val iface = ifaceOf(begin) ?: continue
                 begin.isAccessible = true
-                val iface = ifaceOf(begin)
                 val data = begin.parameterTypes.getOrNull(1) == String::class.java
                 Xp.hook("amap.bridge." + Xp.slug(begin.name), begin) { chain ->
                     val a = chain.args
@@ -233,17 +252,43 @@ internal object AmapOppoBridge {
                     }
                     chain.proceed()
                 }
+                legacyArmed++
             }
-            Xp.log(TAG + "OPPO channel bridge armed on " + begins.size + " module begin(s)")
+            if (legacyArmed > 0) {
+                Xp.log(TAG + "legacy OPPO channel bridge armed on $legacyArmed module begin(s)")
+            } else {
+                Xp.log(TAG + "direct OPPO channel injection mode (bizType $LIVE_BIZ)")
+            }
         } catch (t: Throwable) {
             Xp.w(TAG + "OPPO channel bridge failed: $t")
         }
     }
 
-    /** The wearable service type the module's begin carries, whatever it is called. */
-    private fun ifaceOf(begin: java.lang.reflect.Method): Class<*> =
+    private fun findFirstClass(names: Array<String>, cl: ClassLoader): Class<*>? {
+        for (name in names) {
+            try {
+                return Xp.findClass(name, cl)
+            } catch (_: Throwable) {
+            }
+        }
+        return null
+    }
+
+    /** Static `(int, String) -> List` lookup on `BizDeviceConfigManager` / legacy `xn0`. */
+    private fun findConfigLookup(table: Class<*>): Method? =
+        table.declaredMethods.firstOrNull { m ->
+            Modifier.isStatic(m.modifiers) &&
+                m.parameterTypes.size == 2 &&
+                m.parameterTypes[0] == Integer.TYPE &&
+                m.parameterTypes[1] == String::class.java &&
+                List::class.java.isAssignableFrom(m.returnType)
+        } ?: table.declaredMethods.firstOrNull { m ->
+            m.name == "a" && m.parameterTypes.size == 2 && m.parameterTypes[0] == Integer.TYPE
+        }
+
+    /** The wearable service interface parameter on legacy module begins, or null on 17.03+. */
+    private fun ifaceOf(begin: Method): Class<*>? =
         begin.parameterTypes.firstOrNull { it.name.contains("earable") && it.isInterface }
-            ?: begin.parameterTypes[1]
 
     /**
      * The card's instance, whichever begin built it: its provider and intent are set before its
@@ -269,11 +314,29 @@ internal object AmapOppoBridge {
         } catch (t: Throwable) {
             Xp.log(TAG + "card connect not hooked: $t")
         }
+        try {
+            Xp.hookAll("amap.bridge.card_disconnect", card, "disconnect") { chain ->
+                setBridged("card", "disconnected")
+                chain.proceed()
+            }
+        } catch (t: Throwable) {
+            Xp.log(TAG + "card disconnect not hooked: $t")
+        }
     }
 
-    /** il3's authority (h) and intent (g), the two isSupport refuses without. */
+    /**
+     * Arms the OPPO card's authority and intentName before `isSupport` checks them.
+     * Prefer the public `onReceiveBizBeginData(String)` so field renames across 高德 builds do
+     * not break us; fall back to legacy `il3` field names `h`/`g` only if that method is absent.
+     */
     private fun arm(device: Any?) {
         if (device == null) return
+        try {
+            val m = device.javaClass.getMethod("onReceiveBizBeginData", String::class.java)
+            m.invoke(device, OPPO_BEGIN_DATA)
+            return
+        } catch (_: Throwable) {
+        }
         try {
             Xp.setObjectField(device, "h", PROVIDER)
             Xp.setObjectField(device, "g", INTENT)
@@ -282,46 +345,62 @@ internal object AmapOppoBridge {
         }
     }
 
-    /** Puts 10200's own device config into [list], once per channel. */
-    private fun inject(biz: Int, list: MutableList<*>) {
-        val key = "bizBegin($biz)"
-        synchronized(bridged) { if (!bridged.containsKey(key)) return }
+    /**
+     * Returns [list] with 10200's `BizDeviceConfig` appended when [biz] should carry the OPPO
+     * card (always for bizType 113, or for channels opened by the legacy bridge). Always returns a
+     * fresh `ArrayList` when appending so the factory's cached list is never mutated in place.
+     */
+    private fun inject(biz: Int, list: List<*>, cl: ClassLoader): List<*> {
+        val legacyKey = "bizBegin($biz)"
+        val active = biz == LIVE_BIZ || synchronized(bridged) { bridged.containsKey(legacyKey) }
+        if (!active) return list
+        val statusKey = if (biz == LIVE_BIZ) "biz($biz)" else legacyKey
         try {
-            val cfg = oppoConfig ?: config().also { oppoConfig = it }
+            val cfg = oppoConfig ?: config(cl).also { oppoConfig = it }
             if (cfg == null) {
-                setBridged(key, "no 10200 config")
-                return
+                setBridged(statusKey, "no 10200 config")
+                return list
             }
-            if (list.contains(cfg)) return
-            @Suppress("UNCHECKED_CAST")
-            (list as MutableList<Any?>).add(cfg)
-            setBridged(key, "in channel, " + list.size + " devices")
-            Xp.log(TAG + "$OPPO_DEVICE rides in bizType $biz (" + list.size + " devices)")
+            if (hasOppoConfig(list, cfg)) return list
+            val copy = ArrayList<Any?>(list.size + 1)
+            copy.addAll(list)
+            copy.add(cfg)
+            val prev = synchronized(bridged) { bridged[statusKey] }
+            val next = "in channel, ${copy.size} devices"
+            setBridged(statusKey, next)
+            if (prev != next) {
+                Xp.log(TAG + "$OPPO_DEVICE rides in bizType $biz (${copy.size} devices)")
+            }
+            return copy
         } catch (t: Throwable) {
-            setBridged(key, "inject failed " + t)
+            setBridged(statusKey, "inject failed $t")
+            return list
         }
     }
 
-    /** One fresh wn0 for the OPPO card, from 高德's own table, never the script's list. */
-    private fun config(): Any? {
-        val table = try {
-            Xp.findClass(BIZ_TABLE, oppoCard?.classLoader)
-        } catch (t: Throwable) {
-            return null
-        }
-        for (m in table.declaredMethods) {
-            if (m.name != "a" || m.parameterTypes.size != 2 ||
-                m.parameterTypes[0] != Integer.TYPE
-            ) continue
+    private fun hasOppoConfig(list: List<*>, cfg: Any): Boolean = list.any { item ->
+        item === cfg || item == cfg || item?.toString()?.contains(OPPO_DEVICE) == true
+    }
+
+    /** One `BizDeviceConfig` for the OPPO card, from 高德's own table or constructor fallback. */
+    private fun config(cl: ClassLoader): Any? {
+        val lookup = configLookup
+        if (lookup != null) {
             try {
-                m.isAccessible = true
-                val out = m.invoke(null, OPPO_BIZ, null) as? List<*> ?: continue
-                if (out.isNotEmpty()) return out[0]
+                val out = lookup.invoke(null, OPPO_BIZ, null) as? List<*>
+                if (!out.isNullOrEmpty()) return out[0]
             } catch (t: Throwable) {
-                Xp.log(TAG + "10200 config not read: $t")
+                Xp.log(TAG + "10200 config not read from table: $t")
             }
         }
-        return null
+        return try {
+            Xp.findClass(BIZ_DEVICE_CONFIG, cl)
+                .getConstructor(String::class.java)
+                .newInstance(OPPO_DEVICE)
+        } catch (t: Throwable) {
+            Xp.log(TAG + "10200 config not built: $t")
+            null
+        }
     }
 
     /** Opens 10200 beside the channel the script just began, once per bizType. */
