@@ -305,15 +305,23 @@ internal object AmapTransitShare {
             val root = JSONObject(text)
             if (biz == RIDE_BIZ) {
                 val data = root.optJSONObject("cardData") ?: return
+                if (data.optBoolean("userStop", false)) {
+                    dismissAll("user stop")
+                    return
+                }
                 val caps = data.optJSONArray("planData")
                 if (caps != null && caps.length() > 0) {
                     capsules = caps
                     lastCaps = caps
                 }
-                // The card a navigation starts with: the capsules and nothing else.
-                if (data.optString("title").trim().isEmpty()) return
-                card = data
-                index(data)?.let { cardFor[it] = data }
+                // The first 103 message on startup only carries planData with an empty title;
+                // allow update() to run immediately once plan (datas:24) is also present.
+                if (data.optString("title").trim().isNotEmpty()) {
+                    card = data
+                    index(data)?.let { cardFor[it] = data }
+                } else if (capsules == null) {
+                    return
+                }
             } else {
                 val datas = array(root.opt("datas")) ?: return
                 for (i in 0 until datas.length()) {
@@ -395,17 +403,25 @@ internal object AmapTransitShare {
         worker.removeCallbacks(tick)
         if (finalShown) return // GaoDePt_Helper: after the end card, nothing more is taken
         val caps = capsules ?: return
-        val c = card ?: return
+        val c = card
         val now = SystemClock.uptimeMillis()
-        val title = c.optString("title").trim()
-        if (c.optBoolean("arrived", false) || title.startsWith("已到达")) {
-            showFinal("arrived")
-            return
+        if (c != null) {
+            if (c.optBoolean("userStop", false)) {
+                dismissAll("user stop")
+                return
+            }
+            val title = c.optString("title").trim()
+            if (c.optBoolean("arrived", false) || title.startsWith("已到达")) {
+                showFinal("arrived")
+                return
+            }
         }
         val n = caps.length()
-        val at = index(c) ?: return
-        if (at !in 0 until n) return
         val plan = plans.firstOrNull { AmapTransitEntity.fits(it, caps) }
+        val at = (c?.let { index(it) }
+            ?: live?.optJSONObject("locationData")?.optInt("groupIndex", -1)?.takeIf { it in 0 until n }
+            ?: if (plan != null) 0 else null) ?: return
+        if (at !in 0 until n) return
 
         milestones.moveTo(at, n, now, { walking(caps, it) }, { subway(caps, it, plan) })
         // A walking navigation starting ends a subway's 到站 as 高德's walking island does
@@ -501,17 +517,18 @@ internal object AmapTransitShare {
     }
 
     /** What the ride under way says about itself, and the milestones told of it. */
-    private fun ride(at: Int, caps: JSONArray, plan: JSONObject?, c: JSONObject, now: Long): AmapTransitEntity.Live {
+    private fun ride(at: Int, caps: JSONArray, plan: JSONObject?, c: JSONObject?, now: Long): AmapTransitEntity.Live {
         // The live data's own leg is `locationData.groupIndex` - the same count as the capsules
         // (0 for the walk to the station, 1 for the ride, 2 for the walk after it on 10-05) - and
         // its stop count belongs to that leg only: on a walk it counts something else.
         val group = live?.optJSONObject("locationData")?.optInt("groupIndex", -1) ?: -1
         val where = if (group == at) live?.optJSONObject("arriveRemind") else null
-        val loc = if (index(c) == at) c.optJSONObject("location") else null
+        val loc = if (c != null && index(c) == at) c.optJSONObject("location") else null
         val bus = !subway(caps, at, plan)
         val cardCount = loc?.optInt("remainStations", -1) ?: -1
         val liveCount = where?.optInt("remainStopNum", -1) ?: -1
-        val said = Regex("(\\d+)\\s*站").find(AmapTransitEntity.sentence(c))?.groupValues?.get(1)?.toIntOrNull() ?: -1
+        val said = if (c == null) -1
+            else Regex("(\\d+)\\s*站").find(AmapTransitEntity.sentence(c))?.groupValues?.get(1)?.toIntOrNull() ?: -1
         val cur = where?.optString("curStopName").orEmpty().replace(" ", "").trim()
         val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at))
         val total = (seg?.optJSONArray("via_st_list")?.length() ?: -1) + 1
