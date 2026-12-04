@@ -157,6 +157,10 @@ internal object AmapTransitShare {
     private val dismiss = Runnable { dismissAll("silence") }
     private val tick = Runnable { update() }
     private val finalCard = Runnable { showFinal("last ride") }
+    private val cruiseTick = Runnable {
+        val ctx = AmapImmerse.context() ?: return@Runnable
+        if (enabled) lastSent?.let { show(ctx, it) }
+    }
 
     // ------------------------------------------------------------------ hooks
 
@@ -385,6 +389,7 @@ internal object AmapTransitShare {
     private fun reset() {
         worker.removeCallbacks(dismiss)
         worker.removeCallbacks(tick)
+        worker.removeCallbacks(cruiseTick)
         worker.removeCallbacks(finalCard)
         capsules = null
         card = null
@@ -798,6 +803,16 @@ internal object AmapTransitShare {
             val ctx = AmapImmerse.context() ?: return@post
             if (enabled) lastSent?.let { show(ctx, it) }
         }
+    }
+
+    /** Schedules a single refresh after [delayMs] so a riding stop can switch into cruise pill. */
+    fun scheduleCruise(delayMs: Long) {
+        worker.removeCallbacks(cruiseTick)
+        if (delayMs > 0L) worker.postDelayed(cruiseTick, delayMs)
+    }
+
+    fun cancelCruise() {
+        worker.removeCallbacks(cruiseTick)
     }
 
     /**

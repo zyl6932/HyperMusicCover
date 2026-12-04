@@ -148,12 +148,17 @@ internal object AmapTransitIsland {
     private val FLOAT_AT = setOf(AmapTransitCard.ARRIVE_TRANSFER_STATION,
         AmapTransitCard.ARRIVE_LINE_DESTINATION)
 
+    private const val CRUISE_AFTER_MS = 15_000L
+
     @Volatile private var posted = false
     @Volatile private var lastStatus: String? = null
     @Volatile private var lastKey: String? = null
     @Volatile private var lastFingerprint: String? = null
     @Volatile private var lastError: String? = null
     @Volatile private var held = 0
+    /** Tracks how long the current riding stop has been shown so capsule switches to N站后. */
+    @Volatile private var rideStopKey = ""
+    @Volatile private var rideStopSince = 0L
     /** Whether the island up is the walking navigation's card: 高德's own walking island waits. */
     @Volatile private var naviShown = false
     @Volatile private var heldWalk = 0
@@ -264,6 +269,9 @@ internal object AmapTransitIsland {
         lastStatus = null
         lastKey = null
         lastFingerprint = null
+        rideStopKey = ""
+        rideStopSince = 0L
+        AmapTransitShare.cancelCruise()
         AmapTransitFocus.clearCache()
         ctx.getSystemService(NotificationManager::class.java)?.cancel(ID)
         Xp.log(TAG + "taken down")
@@ -325,8 +333,31 @@ internal object AmapTransitIsland {
             wait != null -> wait.direction.ifEmpty { wait.name }
             else -> listOf(c.line, c.direction).filter { it.isNotEmpty() }.joinToString(" ")
         }
+        val isCruiseCandidate = c.kind == AmapTransitCard.Card.KIND_RIDING &&
+            c.status == AmapTransitCard.NEXT_STATION && (trip.current?.remain ?: 0) >= 2
+        val cruisePill = if (isCruiseCandidate) {
+            val stopKey = "${trip.currentIndex()}|${trip.current?.remain}|${c.rightWhite}"
+            val now = android.os.SystemClock.uptimeMillis()
+            if (stopKey != rideStopKey) {
+                rideStopKey = stopKey
+                rideStopSince = now
+            }
+            val elapsed = now - rideStopSince
+            if (elapsed >= CRUISE_AFTER_MS) {
+                AmapTransitShare.cancelCruise()
+                true
+            } else {
+                AmapTransitShare.scheduleCruise(CRUISE_AFTER_MS - elapsed + 50L)
+                false
+            }
+        } else {
+            rideStopKey = ""
+            rideStopSince = 0L
+            AmapTransitShare.cancelCruise()
+            false
+        }
         // Build the v6 Super Island presentation model when applicable (walk/waiting/riding/transfer/arrival).
-        val model = runCatching { AmapTransitFocus.modelOf(trip, c) }.getOrNull()
+        val model = runCatching { AmapTransitFocus.modelOf(trip, c, cruisePill = cruisePill) }.getOrNull()
         // A new milestone floats once and may alert; the same one reposted stays quiet.
         val milestone = c.status + "|" + c.kind != lastStatus
         // Visual-state fingerprint dedup: skip redundant Bitmap draws & Binder IPC on GPS jitter.
