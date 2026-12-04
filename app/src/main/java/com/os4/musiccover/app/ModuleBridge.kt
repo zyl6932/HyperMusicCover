@@ -202,6 +202,8 @@ object ModuleBridge {
         val fpAvoid: Int = SettingSpec.FP_AVOID.defInt,
         /** 「高德公交地铁」: the trip's island and lock screen page (Settings.TRANSIT). */
         val transit: Boolean = SettingSpec.TRANSIT.defBool,
+        /** Countdown in waiting capsule (Settings.TRANSIT_WAIT_CD). */
+        val transitWaitCd: Boolean = SettingSpec.TRANSIT_WAIT_CD.defBool,
         /** 取餐码: a 微信 order page's pickup code on the island (Settings.PICKUP). */
         val pickup: Boolean = SettingSpec.PICKUP.defBool,
         /**
@@ -676,6 +678,11 @@ object ModuleBridge {
             send(context, "transitcfg") { putExtra("on", on) }
         }
 
+    fun setTransitWaitCd(context: Context, on: Boolean) =
+        setting(context, SettingSpec.TRANSIT_WAIT_CD, on) {
+            send(context, "transitwaitcd") { putExtra("on", on) }
+        }
+
     /** 取餐码. SystemUI reads the page and posts the island itself. */
     fun setPickup(context: Context, on: Boolean) =
         setting(context, SettingSpec.PICKUP, on) {
@@ -1128,6 +1135,33 @@ object ModuleBridge {
         return Commute(true, b.getBoolean("learning"), b.getInt("trips"), routes)
     }
 
+    data class ShowcaseResult(
+        val ok: Boolean = false,
+        val total: Int = 0,
+        val label: String = "",
+    )
+
+    /**
+     * Drives the step-by-step Super Island walkthrough inside 高德's process (`AmapTransitShowcase`).
+     * Passing null for [index] dismisses the preview island.
+     */
+    suspend fun transitShowcase(context: Context, index: Int?): ShowcaseResult {
+        val i = Intent("com.os4.musiccover.AMAPPROBE")
+            .setPackage("com.autonavi.minimap")
+            .putExtra("transit", if (index != null) "showcase" else "end")
+        if (index != null) i.putExtra("why", index.toString())
+        val r = broadcast(context.applicationContext, i) ?: return ShowcaseResult()
+        val data = r.data.orEmpty()
+        if (data.isEmpty()) return ShowcaseResult()
+        if (index != null && data.startsWith("showcase|")) {
+            val parts = data.split('|', limit = 3)
+            if (parts.size == 3) {
+                return ShowcaseResult(true, parts[1].toIntOrNull() ?: 0, parts[2])
+            }
+        }
+        return ShowcaseResult(ok = true)
+    }
+
     private fun fromBundle(b: Bundle?): State {
         if (b == null || !b.getBoolean("alive", false)) {
             return State(inert = b?.getBoolean("inert", false) == true)
@@ -1190,6 +1224,7 @@ object ModuleBridge {
             superlyricInstalled = b.getBoolean("superlyric", false),
             fpAvoid = b.int(SettingSpec.FP_AVOID),
             transit = b.bool(SettingSpec.TRANSIT),
+            transitWaitCd = b.bool(SettingSpec.TRANSIT_WAIT_CD),
             fpQuick = b.getString("fpquick") ?: "{}",
             fpQuickSystem = b.getBoolean("fpquicksys", true),
             fpQuickOk = b.getBoolean("fpquickok", false),

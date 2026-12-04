@@ -157,6 +157,10 @@ internal object AmapTransitShare {
     private val dismiss = Runnable { dismissAll("silence") }
     private val tick = Runnable { update() }
     private val finalCard = Runnable { showFinal("last ride") }
+    private val cruiseTick = Runnable {
+        val ctx = AmapImmerse.context() ?: return@Runnable
+        if (enabled) lastSent?.let { show(ctx, it) }
+    }
 
     // ------------------------------------------------------------------ hooks
 
@@ -246,16 +250,26 @@ internal object AmapTransitShare {
         worker.post {
             val caps = capsules ?: return@post
             val at = milestones.legAt
-            if (at !in 0 until caps.length() || !walking(caps, at)) {
-                Xp.log(TAG + "walk button, but leg $at is not a walk")
+            val inRange = at in 0 until caps.length()
+            val isWalkLeg = inRange && walking(caps, at)
+            val isTransferWalk = lastStatus == AmapTransitCard.ARRIVE_TRANSFER_STATION
+            val isArrivalExit = lastStatus == AmapTransitCard.ARRIVE_LINE_DESTINATION ||
+                lastStatus == AmapTransitCard.ARRIVE_FINAL_DESTINATION
+            if (!isWalkLeg && !isTransferWalk && !isArrivalExit) {
+                Xp.log(TAG + "walk button, but leg $at is not a walk (status=$lastStatus)")
                 return@post
             }
             val plan = plans.firstOrNull { AmapTransitEntity.fits(it, caps) }
             var name = ""
             var lat: Double? = null
             var lng: Double? = null
-            if (at + 1 < caps.length() && !walking(caps, at + 1)) {
-                val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at + 1))
+            val nextRide = if (isWalkLeg || isTransferWalk) {
+                var k = at + 1
+                while (k < caps.length() && walking(caps, k)) k++
+                if (k < caps.length()) k else -1
+            } else -1
+            if (nextRide >= 0) {
+                val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, nextRide))
                 name = seg?.optJSONObject("on_station")?.optString("name")?.trim().orEmpty()
                 val c = seg?.optJSONObject("inport")?.optJSONObject("coord")
                     ?: seg?.optJSONObject("driver_coord_list")?.optJSONObject("start")
@@ -367,6 +381,7 @@ internal object AmapTransitShare {
     private fun reset() {
         worker.removeCallbacks(dismiss)
         worker.removeCallbacks(tick)
+        worker.removeCallbacks(cruiseTick)
         worker.removeCallbacks(finalCard)
         capsules = null
         card = null
@@ -418,6 +433,7 @@ internal object AmapTransitShare {
         var info: AmapTransitEntity.Live? = null
         var wake = 0L
         var walkNavi: JSONObject? = null
+        var nextArrivals: JSONArray? = null
         if (held != null) {
             status = held.status
             info = AmapTransitEntity.Live(0, 1.0, "", JSONArray())
@@ -434,6 +450,10 @@ internal object AmapTransitShare {
         } else if (walking(caps, at)) {
             status = ""
             if (walkOn) walkNavi = walkMsg
+            if (plan != null && at + 1 < n && !walking(caps, at + 1)) {
+                val nextSeg = plan.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at + 1))
+                nextArrivals = arrivals(nextSeg, !subway(caps, at + 1, plan))
+            }
         } else {
             info = ride(at, caps, plan, legCard, now)
             val group = live?.optJSONObject("locationData")?.optInt("groupIndex", -1) ?: -1
@@ -460,7 +480,8 @@ internal object AmapTransitShare {
             .also { if (it.isNotEmpty()) exits[shown] = it }.ifEmpty { exits[shown].orEmpty() }
         val entity = AmapTransitEntity.build(plan, caps, legCard, shown, status, info,
             if (plan == null) AmapTransitEntity.Fallback(ArrayList(milestones.seen), milestones.boardRemain)
-            else null, exit, if (nearby) "" else AmapTransitEntity.sentence(legCard), tripId, walkNavi)
+            else null, exit, if (nearby) "" else AmapTransitEntity.sentence(legCard), tripId, walkNavi,
+            nextArrivals)
         // The last ride's 到站, with nothing after it: the end card follows (FinalDestCardManager).
         if (status == AmapTransitCard.ARRIVE_LINE_DESTINATION && shown == n - 1 && finalAt == 0L) {
             finalOnExit = subway(caps, shown, plan)
@@ -756,6 +777,27 @@ internal object AmapTransitShare {
         }
     }
 
+    /** Toggles whether waiting capsules show countdown minutes vs split direction. */
+    fun setWaitCountdown(on: Boolean) {
+        worker.post {
+            if (AmapTransitFocus.waitCountdownInPill == on) return@post
+            AmapTransitFocus.waitCountdownInPill = on
+            Xp.log(TAG + "wait capsule countdown " + (if (on) "on" else "off"))
+            val ctx = AmapImmerse.context() ?: return@post
+            if (enabled) lastSent?.let { show(ctx, it) }
+        }
+    }
+
+    /** Schedules a single refresh after [delayMs] so a riding stop can switch into cruise pill. */
+    fun scheduleCruise(delayMs: Long) {
+        worker.removeCallbacks(cruiseTick)
+        if (delayMs > 0L) worker.postDelayed(cruiseTick, delayMs)
+    }
+
+    fun cancelCruise() {
+        worker.removeCallbacks(cruiseTick)
+    }
+
     /**
      * The ride-code island in 小爱建议 (MetroCodeIsland) the stations this trip boards and leaves
      * the subway at: ColorOS puts the code up at a trip's first station and then only where its
@@ -823,6 +865,18 @@ internal object AmapTransitShare {
             "begin" -> worker.post { channel(false) }
             "stop" -> worker.post { channel(true) }
             "demo" -> worker.post { tell(AmapTransitScene.DEMO, "demo") }
+            "showcase" -> {
+                val idx = json.trim().toIntOrNull() ?: 0
+                val step = AmapTransitShowcase.steps.getOrNull(idx) ?: return "invalid"
+                worker.post {
+                    worker.removeCallbacks(dismiss)
+                    worker.removeCallbacks(tick)
+                    lastSent = null
+                    lastStatus = ""
+                    tell(step.entity, step.status)
+                }
+                return "showcase|${AmapTransitShowcase.steps.size}|${step.label}"
+            }
             "end" -> worker.post { dismissAll("probe") }
             "fast" -> worker.post { milestones.scale = 0.1 }
             "slow" -> worker.post { milestones.scale = 1.0 }

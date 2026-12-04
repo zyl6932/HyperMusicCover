@@ -178,6 +178,16 @@ final class AmapTransitCard {
         final List<Station> via = new ArrayList<>();
         String walkLength = "";
         String walkDuration = "";
+        String inportName = "";
+        String carriageTip = "";
+        String openDirection = "";
+        String busTimeTag = "";
+        String busServiceDesc = "";
+        String busWaitTime = "";
+        String intervalDesc = "";
+        String transferType = "";
+        String transferWalkLength = "";
+        String transferWalkDuration = "";
 
         boolean rides() {
             return busOrSubway(type);
@@ -196,6 +206,13 @@ final class AmapTransitCard {
             l.current = o.optBoolean("isCurrent", false);
             l.walkLength = o.optString("walkingOrRideLength");
             l.walkDuration = o.optString("walkingOrRideDuration");
+            l.busTimeTag = o.optString("busTimeTag");
+            l.busServiceDesc = o.optString("busServiceDesc");
+            l.busWaitTime = o.optString("busWaitTime");
+            l.intervalDesc = o.optString("intervalDesc");
+            l.transferType = o.optString("transferType");
+            l.transferWalkLength = o.optString("transferWalkLength");
+            l.transferWalkDuration = o.optString("transferWalkDuration");
             JSONObject on = o.optJSONObject("on_station");
             if (on != null) {
                 l.onName = on.optString("stationName");
@@ -204,6 +221,8 @@ final class AmapTransitCard {
                 l.onLng = c[1];
                 l.startTime = on.optString("start_time");
                 l.endTime = on.optString("end_time");
+                l.inportName = on.optString("inportName");
+                l.carriageTip = on.optString("carriageTip");
                 JSONObject wait = on.optJSONObject("waitInfo");
                 JSONArray rt = wait == null ? null : wait.optJSONArray("realTime");
                 for (int i = 0; rt != null && i < rt.length(); i++) {
@@ -223,6 +242,7 @@ final class AmapTransitCard {
                 double[] c = coord(off.optJSONObject("coord"));
                 l.offLat = c[0];
                 l.offLng = c[1];
+                l.openDirection = off.optString("openDirection");
                 if (off.has("isTransferStation")) l.offTransfer = off.optBoolean("isTransferStation");
                 JSONArray ports = off.optJSONArray("port_list");
                 for (int i = 0; ports != null && i < ports.length(); i++) {
@@ -306,6 +326,10 @@ final class AmapTransitCard {
         Integer gpsSignalStatus;
         String totalDistance = "";
         double totalDuration;
+        String remainMessage = "";
+        int pathRemainTime = -1;
+        String endFootLength = "";
+        String endFootDuration = "";
         /** 高德's own share of the current leg ridden, 0..1, or -1 (not part of the bean). */
         double legPercent = -1;
         /** The legs SceneService recognises, in order (g.a). */
@@ -335,6 +359,10 @@ final class AmapTransitCard {
             if (o.has("gpsSignalStatus")) t.gpsSignalStatus = o.optInt("gpsSignalStatus");
             t.totalDistance = o.optString("totalDistance");
             t.totalDuration = o.optDouble("totalDuration", 0);
+            t.remainMessage = o.optString("remainMessage");
+            t.pathRemainTime = o.optInt("pathRemainTime", -1);
+            t.endFootLength = o.optString("endFootLength");
+            t.endFootDuration = o.optString("endFootDuration");
             t.legPercent = o.optDouble("legPercent", -1);
             JSONObject walk = o.optJSONObject("walkNavi");
             if (walk != null) t.walkNavi = WalkNavi.of(walk);
