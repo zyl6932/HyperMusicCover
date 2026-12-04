@@ -284,6 +284,8 @@
     <string name="mini_media_collapsed_summary">播放时显示锁屏岛</string>
     <string name="mini_height">锁屏岛高度</string>
     <string name="mini_height_summary">同时调整两侧锁屏快捷功能的图标大小</string>
+    <string name="mini_hyperlight_glass">Hyperlight 液态玻璃</string>
+    <string name="mini_hyperlight_glass_summary">Hyperlight 开启“使用液态玻璃”时，锁屏岛使用同一套液态玻璃；关闭后使用通知的柔光材质</string>
     <string name="mini_widen">快捷功能关闭后加宽锁屏岛</string>
     <string name="mini_normals_in_stack">普通通知不上岛</string>
     <string name="mini_nav_keep_on">导航时屏幕常亮</string>
