@@ -284,6 +284,8 @@ private fun AppPicker(blur: Boolean, forShortcut: Boolean, onBack: () -> Unit, o
                     summary = app.pkg,
                     onClick = { onPick(app) })
             }
+            // A picker row has no bottom margin of its own the way a card does, so the page's
+            // end gap alone would leave it 12dp closer to the bottom than every card page.
             item(key = "end") { Spacer(Modifier.height(12.dp)) }
         }
     }
@@ -321,6 +323,8 @@ private fun ShortcutPicker(
                         summary = null,
                         onClick = { onPick(sc) })
                 }
+                // Same reason as the app picker's: a row brings no bottom margin.
+                item(key = "end") { Spacer(Modifier.height(12.dp)) }
             }
         }
     }

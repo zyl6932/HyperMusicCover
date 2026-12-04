@@ -10,6 +10,8 @@ package com.os4.musiccover.ui.screen.about
 import com.os4.musiccover.ui.util.nextCard
 import com.os4.musiccover.ui.util.AppCard
 import com.os4.musiccover.ui.util.firstCard
+import com.os4.musiccover.ui.util.pageContentWindowInsets
+import com.os4.musiccover.ui.util.pageEndGap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -96,7 +98,7 @@ fun LicensePageContent(
             }
         },
         popupHost = { },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+        contentWindowInsets = pageContentWindowInsets(),
     ) { innerPadding ->
         val uriHandler = LocalUriHandler.current
         val lazyListState = rememberLazyListState()
@@ -104,7 +106,7 @@ fun LicensePageContent(
         val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
         val contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding(),
-            bottom = innerPadding.calculateBottomPadding(),
+            bottom = innerPadding.calculateBottomPadding() + pageEndGap,
             start = innerPadding.calculateStartPadding(layoutDirection) + cutoutPadding.calculateLeftPadding(LayoutDirection.Ltr),
             end = innerPadding.calculateEndPadding(layoutDirection) + cutoutPadding.calculateRightPadding(LayoutDirection.Ltr),
         )

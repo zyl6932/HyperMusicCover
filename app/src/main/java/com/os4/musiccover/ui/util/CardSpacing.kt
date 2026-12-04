@@ -16,3 +16,12 @@ import androidx.compose.ui.unit.dp
 internal fun Modifier.firstCard(): Modifier = padding(12.dp)
 
 internal fun Modifier.nextCard(): Modifier = padding(horizontal = 12.dp).padding(bottom = 12.dp)
+
+/**
+ * The gap a page's list keeps under its last block, on top of the bar or navigation inset.
+ *
+ * miuix's example pages end with this spacer (`themeSettingsBottomSpacer`) instead of letting
+ * the last card sit on whatever is below it. It is added to the list's content padding rather
+ * than to each page's content so a page cannot forget it.
+ */
+internal val pageEndGap = 12.dp

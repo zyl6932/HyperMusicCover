@@ -11,9 +11,14 @@ import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.ReadOnlyComposable
@@ -152,6 +157,23 @@ fun Modifier.pageScrollModifiers(
         .overScrollVertical(onOffsetChanged = if (showTopAppBar) onOffsetChanged else null)
         .then(if (showTopAppBar) Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection) else Modifier)
 }
+
+/**
+ * The window insets every page frame keeps: the sides for the cutout and the bottom for
+ * whatever sits under the list. Top stays off - the top bar owns it.
+ *
+ * The bottom has to be here even on the pages inside MainActivity: those pass the bar's height
+ * as `extraBottomPadding`, and the list takes the larger of the two (the bar already includes
+ * the navigation inset), never their sum. The standalone pages pass nothing, and this inset is
+ * what keeps their last card off the system navigation bar - omitting it left them under a
+ * three-button bar's 48dp.
+ */
+@Composable
+fun pageContentWindowInsets(): WindowInsets =
+    WindowInsets.systemBars
+        .add(WindowInsets.displayCutout)
+        .add(WindowInsets.captionBar)
+        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
 
 @Composable
 fun pageContentPadding(

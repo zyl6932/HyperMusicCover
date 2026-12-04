@@ -3,14 +3,8 @@ package com.os4.musiccover.ui.util
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
@@ -57,6 +51,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * window insets, the `BlurredBar`/`TopAppBar` pair, the single `layerBackdrop` over the content,
  * and the list with `overscrollEffect = null` (which miuix's damped overscroll requires - see
  * [pageScrollModifiers]) and the top inset in the right place.
+ *
+ * The bottom is one rule for every page, miuix's example pages': the list keeps
+ * `max(window bottom inset, extraBottomPadding)` - whichever bar is under it, never both - and
+ * then [pageEndGap]. Pages in MainActivity pass the bottom bar's height (which already includes
+ * the navigation inset); standalone pages pass nothing and get the system navigation inset.
  *
  * The one thing callers still own is what goes in the list - and, through [dialogs], the popups
  * that belong to the page: a dialog left at the call site outside this frame samples the theme's
@@ -143,8 +142,7 @@ private fun PageScaffoldOs4(
                     actions = { actions() },
                 )
             },
-            contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
-                .only(WindowInsetsSides.Horizontal),
+            contentWindowInsets = pageContentWindowInsets(),
         ) { innerPadding ->
             Box(
                 modifier = Modifier
@@ -162,7 +160,7 @@ private fun PageScaffoldOs4(
                     scrollBehavior = scrollBehavior,
                     contentPadding = PaddingValues(
                         top = innerPadding.calculateTopPadding(),
-                        bottom = innerPadding.calculateBottomPadding() + extraBottomPadding,
+                        bottom = maxOf(innerPadding.calculateBottomPadding(), extraBottomPadding) + pageEndGap,
                     ),
                     content = content,
                 )
@@ -176,7 +174,7 @@ private fun PageScaffoldOs4(
     }
 }
 
-/** The OS3 frame, kept exactly as it was: the switch has to be able to take the user back. */
+/** The OS3 frame: the same list, insets and bottom rule as the OS4 one, with the old bar. */
 @Composable
 private fun PageScaffoldOs3(
     title: String,
@@ -209,11 +207,11 @@ private fun PageScaffoldOs3(
                 )
             }
         },
-        contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout)
-            .only(WindowInsetsSides.Horizontal),
+        contentWindowInsets = pageContentWindowInsets(),
     ) { innerPadding ->
         Box(modifier = if (blurActive) Modifier.layerBackdrop(backdrop) else Modifier) {
-            val bottom = innerPadding.calculateBottomPadding() + extraBottomPadding
+            val bottom =
+                maxOf(innerPadding.calculateBottomPadding(), extraBottomPadding) + pageEndGap
             PageList(
                 scrollBehavior = scrollBehavior,
                 contentPadding = PaddingValues(
