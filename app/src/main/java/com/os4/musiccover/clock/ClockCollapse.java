@@ -1345,7 +1345,7 @@ public final class ClockCollapse {
             }
         };
         try {
-            resolver.registerContentObserver(android.provider.Settings.Secure.getUriFor(EDITOR_SETTING),
+            Gen.observer(resolver, android.provider.Settings.Secure.getUriFor(EDITOR_SETTING),
                     false, observer);
             sGeometryObserver = observer;
         } catch (Throwable t) {
