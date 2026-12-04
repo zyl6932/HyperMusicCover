@@ -8,6 +8,9 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 高德's half of the lock screen's bus and subway card, in 高德's process: what ColorOS 17's
@@ -537,7 +540,7 @@ internal object AmapTransitShare {
             firstCountLeg = at
             firstCount = cardCount
         } else if (cardCount != firstCount) countLeg = at
-        if (where != null) countLeg = at
+        if (liveCount >= 0) countLeg = at
         val believed = countLeg == at || total <= 0
         // A bus counts its own stops more finely than the card; a subway's card is its own count.
         // Not yet believed, the ride is all ahead of it, as the plan has it.
@@ -545,18 +548,24 @@ internal object AmapTransitShare {
             .firstOrNull { it >= 0 } else total
         // No count at all: 0 only once the ride has been counted - seen first with none, it is the
         // plan's whole ride rather than its end.
-        val remain = counted ?: if (milestones.counted || total <= 0) 0 else total
+        val named = byName(seg, cur)
+        val pct = loc?.optDouble("persent", -1.0) ?: -1.0
+        var remain = counted ?: if (milestones.counted || total <= 0) 0 else total
+        val atStartByName = named >= total && total >= 3
+        val atStartByPct = total >= 3 && !milestones.counted && pct in 0.0..0.25
+        if (remain <= 1 && (atStartByName || atStartByPct)) {
+            remain = if (named > 1) named else total
+        }
         // Every count 高德 gives, and the one its stop name implies (named), once per change: the
         // island ran a stop ahead early in a subway ride (user, 10-13) - which count moved first.
-        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=${byName(seg, cur)}" +
+        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=$named" +
             if (believed) "" else " (card not yet believed)"
         if (heard != lastHeard) {
             lastHeard = heard
             Xp.log(TAG + "ride $at/$total: $heard -> $remain")
         }
         milestones.observe(remain, total, cur, now)
-        return AmapTransitEntity.Live(remain, loc?.optDouble("persent", -1.0) ?: -1.0, cur,
-            arrivals(seg, bus))
+        return AmapTransitEntity.Live(remain, pct, cur, arrivals(seg, bus))
     }
 
     /**
@@ -600,10 +609,20 @@ internal object AmapTransitShare {
             val trips = b.optJSONArray("trip")
             for (i in 0 until (trips?.length() ?: 0)) {
                 val t = trips!!.optJSONObject(i) ?: continue
-                val words = t.optString("grade_words").trim().ifEmpty { b.optString("sub_status").trim() }
+                val rawGrade = t.optString("grade_words").trim()
+                val arrivalSec = t.optString("arrival").trim().toDoubleOrNull()?.roundToInt() ?: -1
+                val rawSub = b.optString("sub_status").trim()
+                val words = when {
+                    rawGrade.isNotEmpty() && !rawGrade.all { it.isDigit() } -> rawGrade
+                    arrivalSec > 0 -> "${max(1, ceil(arrivalSec / 60.0).toInt())}分钟"
+                    rawSub.isNotEmpty() && !rawSub.all { it.isDigit() } -> rawSub
+                    else -> ""
+                }
+                val stopsLeft = t.optString("station_left").trim().let { if (it.isEmpty()) "" else it + "站" }
+                if (words.isEmpty() && stopsLeft.isEmpty()) continue
                 out.put(JSONObject()
                     .put("mainTitle", words)
-                    .put("orderTiptext", t.optString("station_left").trim().let { if (it.isEmpty()) "" else it + "站" })
+                    .put("orderTiptext", stopsLeft)
                     .put("lineName", name)
                     .put("lineDirection", dir))
             }
