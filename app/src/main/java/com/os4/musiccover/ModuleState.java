@@ -190,6 +190,7 @@ public final class ModuleState {
             bool("sawlyric", () -> LockLyrics.sSawSessionLyric, on -> LockLyrics.sSawSessionLyric = on),
             setting(Settings.FP_AVOID),
             setting(Settings.TRANSIT),
+            setting(Settings.TRANSIT_WAIT_CD),
             setting(Settings.PICKUP),
             setting(Settings.PICKUP_CARD),
             // Read with restoreLegacyConfig, not applyConfig: this file is migration data, and a

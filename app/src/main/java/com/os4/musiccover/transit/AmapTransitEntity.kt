@@ -82,6 +82,7 @@ internal object AmapTransitEntity {
         guide: String,
         id: String,
         walkNavi: JSONObject? = null,
+        nextArrivals: JSONArray? = null,
     ): JSONObject {
         val fits = fits(plan, capsules)
         val segs = if (fits) plan!!.optJSONArray("segmentlist") else null
@@ -105,6 +106,16 @@ internal object AmapTransitEntity {
         val leg = navi.optJSONObject(current)
         if (leg != null && AmapTransitCard.busOrSubway(leg.optString("transportType"))) {
             live(leg, live, fallback, card, exit, plan != null && fits)
+        } else if (nextArrivals != null && nextArrivals.length() > 0) {
+            // Walk-to-station: attach live arrivals for the upcoming ride so the expanded card can show countdown.
+            for (k in current + 1 until navi.length()) {
+                val nextLeg = navi.optJSONObject(k) ?: continue
+                if (AmapTransitCard.busOrSubway(nextLeg.optString("transportType"))) {
+                    nextLeg.optJSONObject("on_station")
+                        ?.put("waitInfo", JSONObject().put("realTime", nextArrivals))
+                    break
+                }
+            }
         }
         // The exit named for the leg being ridden: 高德's card words when they name one, else the
         // plan's own `outport` for the stop the ride ends at. Either source can be missing - the
@@ -132,12 +143,20 @@ internal object AmapTransitEntity {
             .put("arrived", status == AmapTransitCard.ARRIVE_FINAL_DESTINATION)
             .put("isPublic", true)
             .put("legPercent", live?.percent ?: -1.0)
-        card?.let { if (it.has("gpsSignalStatus")) o.put("gpsSignalStatus", it.optInt("gpsSignalStatus")) }
+        card?.let {
+            if (it.has("gpsSignalStatus")) o.put("gpsSignalStatus", it.optInt("gpsSignalStatus"))
+            val remainMsg = it.optString("remainMessage").trim()
+            if (remainMsg.isNotEmpty()) o.put("remainMessage", remainMsg)
+            val remainSec = it.optInt("pathRemainTime", -1)
+            if (remainSec > 0) o.put("pathRemainTime", remainSec)
+        }
         // 高德's walking navigation of the current walk, its channel 101 body (AmapTransitCard.WalkNavi).
         walkNavi?.let { o.put("walkNavi", it) }
         if (fits) {
             plan!!.optString("allLength").trim().let { if (it.isNotEmpty()) o.put("totalDistance", it) }
             plan.optString("expensetime").trim().toDoubleOrNull()?.let { o.put("totalDuration", it) }
+            plan.optString("endfootlength").trim().let { if (it.isNotEmpty()) o.put("endFootLength", it) }
+            plan.optString("endfoottime").trim().let { if (it.isNotEmpty()) o.put("endFootDuration", it) }
         }
         epoi?.optJSONObject("coord")?.let { c ->
             c.optString("lat").toDoubleOrNull()?.let { o.put("destLatitude", it) }
@@ -180,20 +199,25 @@ internal object AmapTransitEntity {
     /** A ride, as the plan's segment has it. */
     private fun fromPlan(seg: JSONObject, capsule: JSONObject): JSONObject {
         val type = type(capsule, seg)
-        val color = seg.optString("color").trim().let { if (it.isEmpty()) "" else "#" + it.removePrefix("#") }
-            .ifEmpty { capsuleColor(capsule) }
+        val color = hexColor(seg.optString("color")).ifEmpty { capsuleColor(capsule) }
         val ends = seg.optJSONObject("driver_coord_list")
         val onSrc = seg.optJSONObject("on_station")
         val offSrc = seg.optJSONObject("off_station")
+        val inportName = seg.optJSONObject("inport")?.optString("name")?.trim().orEmpty()
+        val carriageTip = onSrc?.optJSONObject("carriage_info")?.optString("desc")?.trim().orEmpty()
+        val openDirection = offSrc?.optString("open_direction")?.trim().orEmpty()
         val on = JSONObject()
             .put("stationName", onSrc?.optString("name")?.trim().orEmpty())
             .put("coord", coord(ends?.optJSONObject("start")))
             .put("start_time", onSrc?.optString("start_time").orEmpty())
             .put("end_time", onSrc?.optString("end_time").orEmpty())
+            .put("inportName", inportName)
+            .put("carriageTip", carriageTip)
         val off = JSONObject()
             .put("stationName", offSrc?.optString("name")?.trim().orEmpty())
             .put("coord", coord(ends?.optJSONObject("end")))
             .put("port_list", ports(seg.optJSONObject("outport")))
+            .put("openDirection", openDirection)
         val via = JSONArray()
         val list = seg.optJSONArray("via_st_list")
         for (i in 0 until (list?.length() ?: 0)) {
@@ -203,15 +227,22 @@ internal object AmapTransitEntity {
                 .put("coord", coord(v.optJSONObject("coord")))
                 .put("isTransferStation", false))
         }
-        val text = seg.optString("line_name_color").trim()
+        val text = hexColor(seg.optString("line_name_color"))
         return JSONObject()
             .put("transportType", type)
             .put("lineName", seg.optString("bus_key_name").trim().ifEmpty { capsule.optString("text").trim() })
             .put("lineDirection", seg.optString("directionName").trim())
             .put("lineBgColor", color)
-            .put("lineTextColor", if (text.isEmpty()) "#FFFFFF" else "#" + text.removePrefix("#"))
+            .put("lineTextColor", text.ifEmpty { "#FFFFFF" })
             .put("busId", seg.optString("busid").trim())
             .put("remainStations", via.length() + 1)
+            .put("busTimeTag", seg.optString("bus_time_tag").trim())
+            .put("busServiceDesc", seg.optString("bus_des").trim())
+            .put("busWaitTime", seg.optString("busWaitTime").trim())
+            .put("intervalDesc", seg.optString("interval_desc").trim())
+            .put("transferType", seg.optString("transfertype").trim())
+            .put("transferWalkLength", seg.optString("footlength").trim())
+            .put("transferWalkDuration", seg.optString("foottime").trim())
             .put("on_station", on)
             .put("off_station", off)
             .put("via_st_list", via)
@@ -295,10 +326,15 @@ internal object AmapTransitEntity {
         return if (name.endsWith("号线") || name.endsWith("线")) AmapTransitCard.SUBWAY else AmapTransitCard.BUS
     }
 
-    /** A capsule's colour when it is one: 高德 sends tokens (@Color_...) for the walking ones. */
-    private fun capsuleColor(c: JSONObject): String {
-        val bg = c.optString("bgColor").trim()
-        return if (bg.startsWith("#")) bg else ""
+    /** A capsule's colour when it is one: 高德 sends tokens (@Color_...) for buses and walks. */
+    private fun capsuleColor(c: JSONObject): String = hexColor(c.optString("bgColor"))
+
+    /** Only accept real 6- or 8-digit hex colours; drop semantic tokens like @Color_Text_Brand. */
+    private fun hexColor(raw: String): String {
+        val s = raw.trim().removePrefix("#")
+        if (s.isEmpty() || s.startsWith("@")) return ""
+        if (s.length != 6 && s.length != 8) return ""
+        return if (s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) "#$s" else ""
     }
 
     /** The exits of the stop a ride ends at, as GaoDePtPort. */
