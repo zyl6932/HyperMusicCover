@@ -151,6 +151,7 @@ internal object AmapTransitIsland {
     @Volatile private var posted = false
     @Volatile private var lastStatus: String? = null
     @Volatile private var lastKey: String? = null
+    @Volatile private var lastFingerprint: String? = null
     @Volatile private var lastError: String? = null
     @Volatile private var held = 0
     /** Whether the island up is the walking navigation's card: 高德's own walking island waits. */
@@ -262,6 +263,8 @@ internal object AmapTransitIsland {
         naviShown = false
         lastStatus = null
         lastKey = null
+        lastFingerprint = null
+        AmapTransitFocus.clearCache()
         ctx.getSystemService(NotificationManager::class.java)?.cancel(ID)
         Xp.log(TAG + "taken down")
     }
@@ -322,19 +325,27 @@ internal object AmapTransitIsland {
             wait != null -> wait.direction.ifEmpty { wait.name }
             else -> listOf(c.line, c.direction).filter { it.isNotEmpty() }.joinToString(" ")
         }
+        // Build the v6 Super Island presentation model when applicable (walk/waiting/riding/transfer/arrival).
+        val model = runCatching { AmapTransitFocus.modelOf(trip, c) }.getOrNull()
         // A new milestone floats once and may alert; the same one reposted stays quiet.
         val milestone = c.status + "|" + c.kind != lastStatus
+        // Visual-state fingerprint dedup: skip redundant Bitmap draws & Binder IPC on GPS jitter.
+        val fp = model?.fingerprint()
+            ?: "${c.kind}|${c.status}|$title|$content|$lineRow|${c.progress}|${trip.current?.remain}"
+        if (posted && !milestone && fp == lastFingerprint) return
         lastStatus = c.status + "|" + c.kind
+        lastFingerprint = fp
         val float = milestone && c.status in FLOAT_AT
         val dp = Resources.getSystem().displayMetrics.density
         val icon = when {
+            model != null && model.iconWalker -> AmapTransitFocus.cachedWalker(dp)
             c.line.isNotEmpty() -> badge(c.line, c.lineBg, c.lineText)
-            walk || walkNavi -> walker()
+            walk || walkNavi -> AmapTransitFocus.cachedWalker(dp)
             else -> appIcon(ctx)
         }
-        // The card's own picture: 高德's turn while it navigates the walk (ColorOS's entity.icon),
-        // the weak-signal one when 高德 says the GPS is weak (cardShowWeakInternet / weakSignal.png).
+        // Keep the line badge stable even under indoor weak GPS when our custom transit card is active.
         val main = when {
+            model != null -> Icon.createWithBitmap(icon)
             c.weakSignal -> Icon.createWithBitmap(weakSignal())
             walkNavi -> turn ?: Icon.createWithBitmap(icon)
             else -> Icon.createWithBitmap(icon)
@@ -342,15 +353,16 @@ internal object AmapTransitIsland {
         val pics = Bundle().apply {
             putParcelable(PIC, main)
             putParcelable("miui.focus.pic_large", main)
-            // The capsule's left picture: the walking navigation's is the card's (capsuleLeftIcon);
-            // a ride's keeps its line, its weak signal being the card's only.
             putParcelable(PIC_LEFT, when {
+                model != null && model.pillLeftWalker -> Icon.createWithBitmap(AmapTransitFocus.cachedWalker(dp))
+                model != null && model.pillLeftChip.isNotEmpty() -> Icon.createWithBitmap(
+                    AmapTransitFocus.capsuleChip(model.pillLeftChip, model.pillLeftChipColor, model.pillLeftChipBus, dp))
                 c.leftLine.isNotEmpty() -> Icon.createWithBitmap(chip(c.leftLine, c.leftLineColor, dp))
                 walkNavi -> main
                 else -> Icon.createWithBitmap(icon)
             })
-            if (c.progress >= 0) putParcelable(PIC_WALKER, Icon.createWithBitmap(walker()))
-            if (c.rightLine.isNotEmpty()) {
+            if (c.progress >= 0) putParcelable(PIC_WALKER, Icon.createWithBitmap(AmapTransitFocus.cachedWalker(dp)))
+            if (model == null && c.rightLine.isNotEmpty()) {
                 putParcelable(PIC_RIGHT, Icon.createWithBitmap(chip(c.rightLine, c.rightLineColor, dp)))
             }
             if (c.stations != null) {
@@ -359,13 +371,25 @@ internal object AmapTransitIsland {
                 putParcelable(PIC_FLAG, Icon.createWithBitmap(flag()))
             }
         }
-        val param = template(trip, c, title, content, lineRow, milestone, float)
+        val effectiveTitle = model?.let {
+            listOf(it.prefix, it.title).filter { s -> s.isNotEmpty() }.joinToString(" ")
+        } ?: title
+        val effectiveContent = model?.let {
+            listOf(it.contentPre, it.contentPill?.text.orEmpty(), it.contentPost)
+                .filter { s -> s.isNotEmpty() }.joinToString(" ")
+        }?.ifEmpty { content } ?: content
+        val param = template(trip, c, model, effectiveTitle, effectiveContent, lineRow, milestone, float)
         val extras = Bundle()
         extras.putString("miui.focus.param", JSONObject().put("param_v2", param).toString())
+        // DynamicIslandUtils.resolveFocusParam reads unwrapped `miui.focus.param.custom` whenever
+        // a notification carries custom RemoteViews (`miui.focus.rv*`); without it the capsule
+        // loses both halves and falls back to the app icon (see PickupIsland).
+        if (model != null) {
+            extras.putString("miui.focus.param.custom", param.toString())
+        }
         extras.putBundle("miui.focus.pics", pics)
-        if (c.button.isNotEmpty()) {
-            // The silent walking card's 「步行导航」: 高德 itself, which starts the walk once in front
-            // (handle). From the lock screen that asks for the unlock first.
+        val buttonLabel = model?.actionButton?.ifEmpty { c.button } ?: c.button
+        val walkPress = if (buttonLabel.isNotEmpty()) {
             val launch = (ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: Intent()
                 .setPackage(ctx.packageName))
                 .putExtra(EXTRA_WALK, true)
@@ -373,15 +397,27 @@ internal object AmapTransitIsland {
             val press = PendingIntent.getActivity(ctx, ID + 1, launch,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             extras.putBundle("miui.focus.actions", Bundle().apply {
-                putParcelable(ACTION_WALK_KEY, Notification.Action.Builder(main, c.button, press).build())
+                putParcelable(ACTION_WALK_KEY, Notification.Action.Builder(main, buttonLabel, press).build())
             })
-        }
+            press
+        } else null
         val open = Intent(Intent.ACTION_VIEW,
             Uri.parse(trip.deepLink.ifEmpty { "amapuri://amap?clearStack=0&keepStack=1" }))
             .setPackage(ctx.packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val tap = PendingIntent.getActivity(ctx, ID, open,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // Attach dual-mode (day/night) custom focus card RemoteViews alongside template_v2 fallback.
+        if (model != null) {
+            runCatching { AmapTransitFocus.buildCards(model, tap, walkPress) }
+                .onSuccess { (day, night) ->
+                    extras.putParcelable("miui.focus.rv", day)
+                    extras.putParcelable("miui.focus.rvNight", night)
+                    extras.putParcelable("miui.focus.rv.fullAod", night)
+                    extras.putParcelable("miui.focus.rv.island.expand", night)
+                }
+                .onFailure { Xp.log(TAG + "custom focus card skipped: $it") }
+        }
         // The back screen's card: without one it draws 高德's notifications as a ride-hailing car.
         try {
             val (day, night) = TransitRear.cards(ctx, c, title, lineRow, appIcon(ctx),
@@ -434,24 +470,27 @@ internal object AmapTransitIsland {
      * (AmapTransitScene), and as that page's row this card sat over it with a second, opaque copy
      * of the picture, hiding the stops under it (2026-10-07).
      */
-    private fun template(trip: AmapTransitCard.Trip, c: AmapTransitCard.Card, title: String,
+    private fun template(trip: AmapTransitCard.Trip, c: AmapTransitCard.Card,
+                         model: AmapTransitFocus.Model?, title: String,
                          content: String, lineRow: String, milestone: Boolean, float: Boolean): JSONObject {
+        val leftText = model?.pillLeftText ?: c.leftWhite
+        val rightText = model?.pillRightText
+            ?: listOf(c.rightWhite, c.rightGray).filter { it.isNotEmpty() }.joinToString(" ")
         val island = JSONObject()
             .put("islandProperty", 1)
             .put("bigIslandArea", JSONObject()
                 .put("imageTextInfoLeft", JSONObject()
                     .put("type", 1)
                     .put("picInfo", JSONObject().put("type", 1).put("pic", PIC_LEFT))
-                    .put("textInfo", JSONObject().put("title", c.leftWhite)))
+                    .put("textInfo", JSONObject().put("title", leftText)))
                 .put("imageTextInfoRight", JSONObject()
                     .put("type", 2)
                     .apply {
-                        if (c.rightLine.isNotEmpty()) {
+                        if (model == null && c.rightLine.isNotEmpty()) {
                             put("picInfo", JSONObject().put("type", 1).put("pic", PIC_RIGHT))
                         }
                     }
-                    .put("textInfo", JSONObject().put("title",
-                        listOf(c.rightWhite, c.rightGray).filter { it.isNotEmpty() }.joinToString(" ")))))
+                    .put("textInfo", JSONObject().put("title", rightText))))
             .put("smallIslandArea", JSONObject()
                 .put("picInfo", JSONObject().put("type", 1).put("pic", PIC)))
         val o = JSONObject()
@@ -462,6 +501,7 @@ internal object AmapTransitIsland {
             .put("aodTitle", c.lockTitle)
             .put("aodPic", PIC)
             .put("enableFloat", float)
+            .put("islandFirstFloat", float)
             .put("reopen", if (milestone) "reopen" else "close")
             .put("updatable", true)
             .put("param_island", island)
@@ -475,12 +515,13 @@ internal object AmapTransitIsland {
                 .put("content", content)
                 .put("subContent", lineRow))
             .put("picInfo", JSONObject().put("type", 1).put("pic", PIC))
-        if (c.button.isNotEmpty()) {
+        val btn = model?.actionButton?.ifEmpty { c.button } ?: c.button
+        if (btn.isNotEmpty()) {
             // ColorOS's cardButtonText on cardButtonBgColor rgba(255,255,255,0.1); type 2 is the
             // template's button that is its title on a plate.
             o.put("actions", JSONArray().put(JSONObject()
                 .put("action", ACTION_WALK_KEY)
-                .put("actionTitle", c.button)
+                .put("actionTitle", btn)
                 .put("type", 2)
                 .put("actionTitleColor", "#FFFFFF")
                 .put("actionBgColor", "#1AFFFFFF")))
