@@ -524,6 +524,7 @@ public final class ClockCollapse {
         float natural = naturalY();
         float floor = floorY(natural);
         sFullUnit = Float.NaN;
+        sFullUnitStyle = null;
         prepareGlass();
         install();
         if (!animate || Main.sContainer == null) {
@@ -791,6 +792,9 @@ public final class ClockCollapse {
 
     /** The keyguard was rebuilt: new views, same phase. */
     public static void onAttached() {
+        // The face can have changed; the editor settings say so when it has - also while no
+        // cover is up, so this runs before the phase is asked.
+        observeClockGeometry();
         if (sPhase == Phase.OFF) return;
         install();
         if (sPhase == Phase.ON) {
@@ -1316,12 +1320,96 @@ public final class ClockCollapse {
     private static volatile String sFullStyle;
     /** Until a measurement exists: one estimate per transition, so it cannot move mid-flight. */
     private static float sFullUnit = Float.NaN;
+    /**
+     * The face sFullUnit was estimated on. A style can change under a keyguard that was never
+     * rebuilt (visual styles may share the clock controller's class, and the same build's first
+     * child is then the same name on both), so the estimate is checked against this every time
+     * it is read - see forgetFullUnit().
+     */
+    private static String sFullUnitStyle;
+
+    private static volatile String sEditorGeometry;
+    private static android.database.ContentObserver sGeometryObserver;
+    private static final String EDITOR_SETTING = "constant_template_editor_info";
+
+    /** Read editor settings on attach/change only; never parse JSON on the animation path. */
+    private static void observeClockGeometry() {
+        View c = Main.sContainer;
+        if (c == null) return;
+        android.content.ContentResolver resolver = c.getContext().getContentResolver();
+        readClockGeometry(resolver);
+        if (sGeometryObserver != null) return;
+        android.database.ContentObserver observer = new android.database.ContentObserver(Main.main()) {
+            @Override public void onChange(boolean selfChange) {
+                readClockGeometry(resolver);
+            }
+        };
+        try {
+            resolver.registerContentObserver(android.provider.Settings.Secure.getUriFor(EDITOR_SETTING),
+                    false, observer);
+            sGeometryObserver = observer;
+        } catch (Throwable t) {
+            Xp.log(TAG + "clock: editor observer unavailable: " + t);
+        }
+    }
+
+    /**
+     * The OEM's own idea of the clock face, not just the class that draws it: template, style,
+     * the editor's size and font, and whether it lays two rows. Two visual styles can share one
+     * controller class - and then one full clock, the size setting's 100%, was kept across a
+     * face change that never touched the class. Changes are announced through
+     * constant_template_editor_info, which is what the editor writes on any restyle.
+     */
+    private static void readClockGeometry(android.content.ContentResolver resolver) {
+        try {
+            String raw = android.provider.Settings.Secure.getString(resolver, EDITOR_SETTING);
+            if (raw == null || raw.isEmpty()) return;
+            org.json.JSONObject lock = new org.json.JSONObject(raw).optJSONObject("lockscreenInfo");
+            org.json.JSONObject info = lock == null ? null : lock.optJSONObject("clockInfo");
+            if (info == null) return;
+            String geometry = editorKey(info.optString("templateId", ""),
+                    info.optInt("style", -1), info.optDouble("timeHeight", -1),
+                    info.optDouble("timeWidth", -1), info.optInt("fontStyle", -1),
+                    info.optInt("clockWeight", -1), info.optBoolean("isDoubleRow"));
+            if (geometry.equals(sEditorGeometry)) return;
+            boolean changed = sEditorGeometry != null;
+            sEditorGeometry = geometry;
+            if (!changed) return;
+            // A smaller editor clock must not grow back to a previous configuration's maximum.
+            forgetFullUnit("editor geometry changed");
+            sExactFloor = Float.NaN;
+            sExactKey = null;
+            // The views are the old face's too. Left in place, the next frame measured the
+            // old target - or nothing on a face whose clock arrives late (font style 21) -
+            // and the pose was never written: the full-size clock stayed until a restart.
+            Main.forgetClockViewCaches();
+            sGlyphH.clear();
+            sAppliedViews.clear();
+            sAppliedScale = Float.NaN;
+            sAppliedScaleX = Float.NaN;
+            forgetAodPose();
+            Xp.log(TAG + "clock: editor geometry changed; native size baseline cleared");
+            ModuleState.saveStateSoon();
+            invalidate();
+        } catch (Throwable t) {
+            Xp.log(TAG + "clock: editor geometry unreadable: " + t);
+        }
+    }
+
+    private static String editorKey(String template, int style, double height, double width,
+                                    int font, int weight, boolean doubleRow) {
+        return template + "/" + style + "/" + height + "/" + width + "/" + font
+                + "/" + weight + "/" + doubleRow;
+    }
 
     private static String styleKey() {
         View[] roots = Main.clockRoots();
         for (View root : roots) {
             if (root instanceof android.view.ViewGroup && ((android.view.ViewGroup) root).getChildCount() > 0) {
-                return ((android.view.ViewGroup) root).getChildAt(0).getClass().getName();
+                android.util.DisplayMetrics dm = root.getResources().getDisplayMetrics();
+                return ((android.view.ViewGroup) root).getChildAt(0).getClass().getName()
+                        + "#geometry-v1/" + (sEditorGeometry == null ? "unknown" : sEditorGeometry)
+                        + "/" + dm.widthPixels + "/" + dm.heightPixels + "/" + dm.densityDpi;
             }
         }
         return null;
@@ -1331,12 +1419,6 @@ public final class ClockCollapse {
     private static void noteNaturalUnit(float unit) {
         String style = styleKey();
         if (style == null || !(unit > 0f)) return;
-        // The reference the other styles are sized against, by the same largest-seen rule.
-        if (LIVE.anchored && (!style.equals(sRefStyle) || !(unit < sRefNatural + 0.5f))) {
-            sRefStyle = style;
-            sRefNatural = unit;
-            ModuleState.saveState();
-        }
         // The largest seen: an entry can catch the OEM's clock still giving way to a notification,
         // and that is a smaller clock, never a larger one.
         if (style.equals(sFullStyle) && unit < sFullNatural + 0.5f) return;
@@ -1357,15 +1439,49 @@ public final class ClockCollapse {
         int bar = v.lastIndexOf('|');
         if (bar <= 0) return;
         try {
-            sFullNatural = Float.parseFloat(v.substring(bar + 1));
-            sFullStyle = v.substring(0, bar);
+            String key = v.substring(0, bar);
+            // Legacy measurements cannot restore the native size.
+            if (!key.contains("#geometry-v1/")) return;
+            float unit = Float.parseFloat(v.substring(bar + 1));
+            if (!Float.isFinite(unit) || !(unit > 0f)) return;
+            sFullNatural = unit;
+            sFullStyle = key;
         } catch (NumberFormatException ignored) {
         }
+    }
+
+    /**
+     * Drops the face's own full clock - the cap on the size, not the size itself - so the next
+     * frame reads it off the clock that is on screen now.
+     *
+     * A stored or estimated full clock belongs to one face: measured on the phone, all_in_one's
+     * full clock is 922px where magazine C's is 339. Kept across a face change it capped the
+     * small clock at the wrong number, and before the size was read against the screen it also
+     * drew an 85% setting at 188%. The editor settings changing is that event - see
+     * readClockGeometry() - even when the controller class does not change with it.
+     *
+     * sFloor goes with the rest: it is read off the current layout, and one read on the old
+     * face puts the held y where the new one never answers to.
+     */
+    public static void forgetFullUnit(String why) {
+        if (Float.isNaN(sFullUnit) && Float.isNaN(sFullNatural) && Float.isNaN(sFloor)) return;
+        Xp.log(TAG + "clock: full clock dropped (" + why + "), was " + Main.r1(sFullNatural)
+                + " for " + sFullStyle + ", estimate " + Main.r1(sFullUnit));
+        sFullUnit = Float.NaN;
+        sFullUnitStyle = null;
+        sFullNatural = Float.NaN;
+        sFullStyle = null;
+        sFloor = Float.NaN;
+        sExactFloor = Float.NaN;
+        sExactKey = null;
+        ModuleState.saveStateSoon();
     }
 
     /** How many times the glyphs drawn now must grow to be the full clock, for the app. */
     public static float fullRatio(float unitNow) {
         if (!(unitNow > 0f)) return 1f;
+        float reference = sizeUnit();
+        if (reference > 0f) return reference / unitNow;
         String style = styleKey();
         if (style != null && style.equals(sFullStyle) && !Float.isNaN(sFullNatural)) {
             return sFullNatural / unitNow;
@@ -1374,56 +1490,54 @@ public final class ClockCollapse {
     }
 
     /**
-     * The full clock of the anchored styles (all_in_one), which the size setting is read against
-     * on every OTHER style.
+     * The size setting's 100%: a fixed share of the screen's long side, the same on every face
+     * and whatever the OEM editor's clock size.
      *
-     * A fraction of each style's own full clock is a different clock on each: magazine C's whole
-     * clock is 339px where all_in_one's is ~750, so the same 9% came out at 30px - a clock too
-     * small to read - and the oriental styles were smaller still. The setting is "how big the
-     * small clock is", and that should not change with the face. Kept apart from sFullNatural,
-     * which is per style and is overwritten the moment another style is entered.
+     * It used to be a measurement - the style's own full clock on the anchored styles, and
+     * all_in_one's largest seen on every other. A face's full clock is a number the OEM moves
+     * with the editor's own size, and the largest seen carried across faces: measured on the
+     * phone as 922px for all_in_one and 1329px for the cross-face reference, the latter from an
+     * AOD layout. On a face whose own full clock was 339px, an 85% setting then drew at 188% -
+     * the old 100% times the setting, scaled up onto the new face. "How big the small clock is"
+     * does not need the OEM's clock at all: 0.3737 of the long side is the 992.6px the slider
+     * had been calibrated to on the 17 Pro's 2656px, so the sizes users had set keep their
+     * meaning on that phone; the face's own full clock still caps it (see coverPose).
      */
-    private static volatile float sRefNatural = Float.NaN;
-    private static volatile String sRefStyle;
+    private static final float SIZE_SCREEN_SHARE = 0.3737f;
 
-    /** Until all_in_one has been measured once: its full clock as a share of the screen height
-     * (~750px of 2608 on the phone this was measured on). */
-    private static final float REF_SCREEN_SHARE = 0.287f;
-
-    public static float refUnitState() {
-        return sRefNatural;
-    }
-
-    public static void restoreRefUnit(float v) {
-        if (v > 0f) sRefNatural = v;
-    }
-
-    private static float refUnit() {
-        if (sRefNatural > 0f) return sRefNatural;
+    private static float sizeUnit() {
         View c = Main.sContainer;
-        return c == null ? Float.NaN
-                : REF_SCREEN_SHARE * c.getResources().getDisplayMetrics().heightPixels;
+        if (c == null) return Float.NaN;
+        android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        return SIZE_SCREEN_SHARE * Math.max(dm.widthPixels, dm.heightPixels);
     }
 
-    /**
-     * The unit the size setting is a fraction of. The style's own full clock on the anchored
-     * styles; the anchored styles' on every other, so the small clock comes out the same size
-     * whatever the face - never larger than the style's own full clock, though.
-     */
+    /** The unit the size setting is a fraction of; the face's full clock until one exists. */
     private static float sizeBase(Live m, float full) {
-        if (m.anchored) return full;
-        float ref = refUnit();
-        return ref > 0f ? ref : full;
+        float unit = sizeUnit();
+        return unit > 0f ? unit : full;
     }
 
     private static float fullUnitFor(Phase phase, Live m) {
         String style = styleKey();
+        // The estimate is one face's full clock, not a number that carries: read against
+        // another face it is wrong by however much the two styles differ, which is 2.2x
+        // between all_in_one and magazine C. A style can change under a keyguard that is not
+        // rebuilt, and its class name need not change with it.
+        if (sFullUnitStyle != null && !sFullUnitStyle.equals(style)) {
+            Xp.log(TAG + "clock: 100% estimate dropped, face is " + style + " not " + sFullUnitStyle);
+            sFullUnit = Float.NaN;
+            sFullUnitStyle = null;
+        }
         if (style != null && style.equals(sFullStyle) && !Float.isNaN(sFullNatural)) {
             return sFullNatural;
         }
         if (!Float.isNaN(sFullUnit)) return sFullUnit;
         float live = m.unit * oemGrowth();
-        if (phase == Phase.ON || phase == Phase.EXIT) sFullUnit = live;
+        if (phase == Phase.ON || phase == Phase.EXIT) {
+            sFullUnit = live;
+            sFullUnitStyle = style;
+        }
         return live;
     }
 
@@ -1834,6 +1948,13 @@ public final class ClockCollapse {
      * out near 1, and the full-size clock is drawn for a frame: the flash.
      */
     private static final java.util.WeakHashMap<View, Float> sGlyphH = new java.util.WeakHashMap<>();
+    /** The scale writePose last put on the clock group. See scaleLost(). */
+    private static float sAppliedScale = Float.NaN;
+    private static float sAppliedScaleX = Float.NaN;
+    /** The views writePose put that scale on. Read back by the guard, not resolved again. */
+    private static final java.util.ArrayList<View> sAppliedViews = new java.util.ArrayList<>();
+    /** One "scale lost" line a second: a style that fights for the group would flood the log. */
+    private static long sScaleLostLogAt;
     /**
      * A change worth re-placing for, in pixels of glyph height.
      *
@@ -1864,7 +1985,13 @@ public final class ClockCollapse {
         if (b == null) return;
         float h = b.height();
         Float was = sGlyphH.put(tv, h);
-        if (was == null || h <= 0f || Math.abs(h - was) <= GLYPH_JUMP_PX) return;
+        boolean jumped = was == null || h <= 0f || Math.abs(h - was) > GLYPH_JUMP_PX;
+        // The glyphs can be drawn at the same height into a group whose scale was put back:
+        // some all_in_one variants (font style 21 among them) reset time_group to 1.0 in a
+        // relayout. The size is then wrong while the jump test sees nothing, so the applied
+        // scale is checked as well - see scaleLost().
+        boolean lost = !jumped && sPhase == Phase.ON && scaleLost();
+        if (!jumped && !lost) return;
         sRedoing = true;
         try {
             frame();
@@ -1873,6 +2000,35 @@ public final class ClockCollapse {
         } finally {
             sRedoing = false;
         }
+    }
+
+    /**
+     * Whether the clock group's scale is no longer the one writePose wrote.
+     *
+     * The pose is placed before a draw; a variant that resets the group from inside its own
+     * relayout can undo it afterwards, and with the screen standing still there is no next
+     * pre-draw to put it back. onGlyphDrawn runs from inside the draw, where a RenderNode
+     * property still lands on the frame being drawn, so the answer is acted on immediately.
+     */
+    private static boolean scaleLost() {
+        if (!(sAppliedScale > 0f)) return false;
+        View bad = null;
+        for (View g : sAppliedViews) {
+            if (g == null || !g.isAttachedToWindow()) continue;
+            if (Math.abs(g.getScaleY() - sAppliedScale) <= 0.01f
+                    && Math.abs(g.getScaleX() - sAppliedScaleX) <= 0.01f) continue;
+            bad = g;
+            break;
+        }
+        if (bad == null) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - sScaleLostLogAt > 1000L) {
+            sScaleLostLogAt = now;
+            Xp.log(TAG + "clock: scale lost (expected " + Main.r3(sAppliedScaleX) + "x"
+                    + Main.r3(sAppliedScale) + ", found " + Main.r3(bad.getScaleX()) + "x"
+                    + Main.r3(bad.getScaleY()) + ") at " + sPhase + " -> re-placed");
+        }
+        return true;
     }
 
     /** One measurement of what the OEM is about to draw, in screen pixels. */
@@ -2762,6 +2918,8 @@ public final class ClockCollapse {
         // out with the pose so the hand-back lands on the OEM's own x.
         float k = m.anchored ? 0f : sCenterK;
         float midX = k > 0f ? screenMidX() : Float.NaN;
+        boolean wrote = false;
+        sAppliedViews.clear();
         for (View root : Main.clockRoots()) {
             View g = Main.clockTarget(root);
             if (g == null) continue;
@@ -2770,6 +2928,8 @@ public final class ClockCollapse {
             if (g.getPivotY() != m.box.top) g.setPivotY(m.box.top);
             if (g.getScaleX() != scaleX) g.setScaleX(scaleX);
             if (g.getScaleY() != scale) g.setScaleY(scale);
+            wrote = true;
+            sAppliedViews.add(g);
             glassFollowsScale(g, scale);
             float ty = top - (parentTop(g) + g.getTop() + m.box.top);
             if (Math.abs(g.getTranslationY() - ty) >= 0.25f) g.setTranslationY(ty);
@@ -2804,6 +2964,11 @@ public final class ClockCollapse {
             }
             float tx = inkL - inkL0;
             if (Math.abs(g.getTranslationX() - tx) >= 0.25f) g.setTranslationX(tx);
+        }
+        // Read back by onGlyphDrawn's guard: this is the size the group is supposed to be at.
+        if (wrote) {
+            sAppliedScale = scale;
+            sAppliedScaleX = scaleX;
         }
         if (!m.anchored) placeCompanions(m, top, scale, k, midX);
         // The other styles lay their own date out, and it is only moved to follow the offset -

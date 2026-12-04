@@ -3217,8 +3217,23 @@ public class Main extends XposedModule {
     public static void noteDateView(View date) {
         if (date == ClockViews.sDateView) return;
         ClockViews.sDateView = date;
+        forgetClockViewCaches();
+    }
+
+    /**
+     * Forgets everything resolved about the clock views, for a face that can have changed.
+     *
+     * The target, the digit views and the measured box are kept per layer so the per-frame
+     * squeeze does not walk the tree. After a restyle they name the old face - and on some
+     * faces (all_in_one's font style 21 among them) they measure nothing at all, so measure()
+     * fails before the pose is ever written and the full-size clock stays on screen until
+     * SystemUI is restarted. The editor settings are the one signal every restyle produces;
+     * see ClockCollapse.readClockGeometry().
+     */
+    public static void forgetClockViewCaches() {
         ClockViews.sSigViews = new View[0];
         ClockViews.sClockTargets.clear();
+        ClockViews.sNoClockAt.clear();
         forgetClockRoots();
         ClockViews.forgetGlyphBox();
     }

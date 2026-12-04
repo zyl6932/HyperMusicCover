@@ -135,15 +135,10 @@ public final class ModuleState {
             setting(Settings.COVER_STYLE),
             setting(Settings.CLOCK_HEIGHT),
             setting(Settings.CLOCK_SIZE),
-            // A measurement, like cardrect: the full clock the size is a fraction of.
+            // A measurement, like cardrect: the face's full clock, which caps the small one.
             key("clockfull", () -> ClockCollapse.fullUnitState() == null
                             ? null : String.valueOf(ClockCollapse.fullUnitState()),
                     ClockCollapse::restoreFullUnit),
-            // The anchored styles' full clock, which every other style's size is read against -
-            // kept apart so switching to one of those does not lose it.
-            key("clockref", () -> Float.isNaN(ClockCollapse.refUnitState())
-                            ? null : String.valueOf(ClockCollapse.refUnitState()),
-                    v -> ClockCollapse.restoreRefUnit(Float.parseFloat(v))),
             // The OEM's y the last cover look held. A sleep taken from the desktop has no lock
             // screen hold of its own, and the doze draws its thin face without one - kept across
             // a restart for exactly that first sleep (ClockCollapse.holdFromDoze).
