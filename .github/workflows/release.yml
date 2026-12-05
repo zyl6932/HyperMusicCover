@@ -159,6 +159,35 @@ jobs:
 
           gh release create "$tag" dist/*.apk --title "$tag" --notes-file notes.md
 
+      # The LSPosed module repository is a different repo, and the module site reads releases
+      # from there only: a release here does not reach it. Uploading the same APK a second time
+      # by hand every version is what this step removes. There the tag is
+      # "<versionCode>-<versionName>" and the title is the version name without the "v"; the
+      # repository bot derives the same tag from the APK anyway. Needs a fine-grained token
+      # scoped to that one repo - github.token cannot write to another repository.
+      - name: Publish to the LSPosed module repository
+        env:
+          GH_TOKEN: ${{ secrets.LSP_REPO_TOKEN }}
+          LSP_REPO: Xposed-Modules-Repo/com.github.zyl6932.HyperMusicCover
+          LSP_TAG: ${{ steps.v.outputs.code }}-${{ steps.v.outputs.name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::LSP_REPO_TOKEN is not set - cannot publish to the LSPosed module repository."
+            exit 1
+          fi
+          title="${{ steps.v.outputs.name }}"
+          # A manual re-run after the first attempt got this far finds the release already
+          # there; replace the APK and notes instead of failing on the existing tag.
+          if gh release view "$LSP_TAG" --repo "$LSP_REPO" >/dev/null 2>&1; then
+            gh release upload "$LSP_TAG" dist/*.apk --repo "$LSP_REPO" --clobber
+            gh release edit "$LSP_TAG" --repo "$LSP_REPO" \
+              --title "$title" --notes-file notes.md --latest
+          else
+            gh release create "$LSP_TAG" dist/*.apk --repo "$LSP_REPO" \
+              --title "$title" --notes-file notes.md --latest
+          fi
+
   # Publishing above uses github.token, and GitHub will not let one workflow's release event
   # start another workflow. Calling telegram.yml is therefore the only way a tag-driven
   # release ever reaches the group.
