@@ -95,6 +95,10 @@ object MiniPlayerRuntime {
             config.optBoolean(MiniPlayerConfig.STATUS_AT_DATE, true)
     }
 
+    /** Whether the islands ask Hyperlight to draw its liquid glass (HyperLightGlass). */
+    @JvmStatic fun hyperLightGlass(context: Context): Boolean =
+        JSONObject(configJson(context)).optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS, false)
+
     @JvmStatic fun applyConfig(context: Context, raw: String?) {
         val saved = MiniPlayerConfig.apply(prefs(context), raw)
         DateStatus.configChanged()
@@ -103,6 +107,9 @@ object MiniPlayerRuntime {
             navKeepOnSaved = keep
             ImmersiveHost.navKeepOnChanged()
         }
+        val hl = JSONObject(saved).optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS, false)
+        HyperLightGlass.setSwitchEnabled(hl)
+        if (!hl) removeHyperLightGlass()
         syncNotificationGrouping(context)
         lastRoot?.get()?.let { root -> root.post { attach(root, lastShortcutController?.get()) } }
         refresh()
@@ -187,6 +194,7 @@ object MiniPlayerRuntime {
         }
         aodDimFrames = 0
         IslandMaterial.retire()
+        hyperLightDressed.clear()
         aodDimDepth = -1f
         aodDimFlat = false
         // The AOD dressing belongs to the views that just went; left here it would hand the
@@ -329,6 +337,8 @@ object MiniPlayerRuntime {
             }
         }.onFailure { Xp.w("MCMini: stacking bottom hook unavailable, cards may meet a lifted row: $it") }
         MiniPlayerScene.install(classLoader)
+        runCatching { HyperLightGlass.install() }
+            .onFailure { Xp.w("MCMini: Hyperlight glass bridge unavailable: $it") }
         runCatching { installMaterial(classLoader) }.onFailure { Xp.w("MCMini: island material unavailable: $it") }
         runCatching { installAodDim(classLoader) }
             .onFailure { Xp.w("MCMini: full-AOD dim unavailable: $it") }
@@ -737,6 +747,17 @@ object MiniPlayerRuntime {
         java.util.Collections.newSetFromMap(java.util.WeakHashMap())
     private val notificationDressedViews: MutableSet<ImageView> =
         java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+    /** Views whose glass Hyperlight itself draws (HyperLightGlass); removed when the switch is off. */
+    private val hyperLightDressed: MutableSet<ImageView> =
+        java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+    /** A 0x0 view (ShortcutDisc before its shape is set) waiting for the layout that dresses it. */
+    private val hyperLightPending: MutableSet<ImageView> =
+        java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+
+    private fun removeHyperLightGlass() {
+        HyperLightGlass.removeAll()
+        hyperLightDressed.clear()
+    }
     // Views may never return. Neither this weak-key registry nor its listeners may retain them.
     // Gen's weak attach registration still removes live listeners when this generation retires.
     private val pendingAodRedress = WeakHashMap<ImageView, View.OnAttachStateChangeListener>()
@@ -1096,6 +1117,7 @@ object MiniPlayerRuntime {
 
     private fun attach(root: View, shortcutController: Any?) {
         val config = JSONObject(configJson(root.context))
+        HyperLightGlass.setSwitchEnabled(config.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS, false))
         syncNotificationGrouping(root.context)
         val host = root.rootView as? ViewGroup ?: return
         val old = synchronized(controllers) { controllers[host] }
@@ -2147,8 +2169,90 @@ object MiniPlayerRuntime {
                 }
                 if (notificationStyle) matchRowContainer(container)
             } }
+            // A fresh recipe is about to replace the island's background. Hyperlight's uf0 wraps
+            // that background, so remove the old glass before replay and attach it again after.
+            val hl = hyperLightGlass(ctx)
+            HyperLightGlass.setSwitchEnabled(hl)
+            HyperLightGlass.noteBackground(view.background)
+            HyperLightGlass.remove(view)
             val worn = IslandMaterial.replay(view, classLoader)
             dressedViews.add(view)
+            // ShortcutDisc is dressed before its first shape is set: retry the complete material
+            // pass once layout gives both the recorded recipe and Hyperlight a real size.
+            if (hl && (view.width <= 0 || view.height <= 0) && hyperLightPending.add(view)) {
+                Gen.layoutChange(view, object : View.OnLayoutChangeListener {
+                    override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
+                                                ol: Int, ot: Int, or: Int, ob: Int) {
+                        if (v.width <= 0 || v.height <= 0) return
+                        Gen.unlayoutChange(v, this)
+                        hyperLightPending.remove(v)
+                        runCatching { material(v as ImageView, classLoader, notificationStyle) }
+                    }
+                })
+            }
+            // Only the small island switches to real uf0. Ordinary shortcut discs retain the
+            // native path that already looks right, and the pill keeps its existing uf0 path.
+            val smallIsland = (view.parent as? ShortcutDisc)?.isSmallIsland == true
+            val discPlate = view.parent is ShortcutDisc
+            val nativeGlass = discPlate && !smallIsland
+            if (hl) {
+                val bg = view.background
+                val empty = bg == null ||
+                    (bg is GradientDrawable &&
+                        android.graphics.Color.alpha(bg.color?.defaultColor ?: 0) == 0) ||
+                    (bg is android.graphics.drawable.ColorDrawable &&
+                        android.graphics.Color.alpha(bg.color) == 0)
+                if (empty) {
+                    val ink = IslandMaterial.ink(ctx)[0]
+                    val light = android.graphics.Color.luminance(ink) > 0.5f
+                    val plate = if (light) {
+                        if (discPlate) 0x5AFFFFFF else 0x40FFFFFF
+                    } else {
+                        if (discPlate) 0x3A000000 else 0x33000000
+                    }
+                    view.background = GradientDrawable().apply {
+                        cornerRadius = (min(view.width, view.height) / 2f).coerceAtLeast(0f)
+                        if (discPlate) {
+                            // A lit top edge remains visible beneath either native glass or uf0.
+                            gradientType = GradientDrawable.LINEAR_GRADIENT
+                            orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                            colors = if (light) intArrayOf(0x5AFFFFFF, 0x2AFFFFFF)
+                                else intArrayOf(0x3A000000, 0x1A000000)
+                        } else {
+                            setColor(plate)
+                        }
+                    }
+                    matNote("hl plate ${Integer.toHexString(plate)} ${matTag(view)}")
+                }
+            }
+            val glassRadius = if (view.height > 0) view.height / 2f
+                else 27f * ctx.resources.displayMetrics.density
+            val glassApplied = when {
+                !hl -> false
+                smallIsland -> HyperLightGlass.applySmallIsland(view, glassRadius)
+                nativeGlass -> HyperLightGlass.applyNative(view, classLoader)
+                else -> HyperLightGlass.apply(view, glassRadius)
+            }
+            if (glassApplied) {
+                hyperLightDressed.add(view)
+                matNote("hl ${matTag(view)} applied" + when {
+                    nativeGlass -> " native"
+                    smallIsland -> " uf0-actual"
+                    else -> ""
+                })
+                if (!nativeGlass) {
+                    Gen.postDelayedOn(view, {
+                        val attached = HyperLightGlass.isAttached(view)
+                        matNoteLimited("hl-state") {
+                            "${matTag(view)} attached=$attached" +
+                                " bg=${view.background?.javaClass?.simpleName}"
+                        }
+                        if (!attached) {
+                            matNoteLimited("hl-miss") { "${matTag(view)} on0.a did not attach" }
+                        }
+                    }, 600L)
+                }
+            }
             noteDressing(view, worn, missed)
             // Dressed in the AOD - a small island coming up there: dimmed as the rest are.
             aodDimArgs?.let { run { dimView(view, it) } }

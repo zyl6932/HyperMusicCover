@@ -273,6 +273,8 @@
     <string name="mini_media_collapsed_summary">Show the lock screen island on playback</string>
     <string name="mini_height">Island height</string>
     <string name="mini_height_summary">Also resize the lock screen quick function icons on either side</string>
+    <string name="mini_hyperlight_glass">Hyperlight liquid glass</string>
+    <string name="mini_hyperlight_glass_summary">Use Hyperlight\'s liquid glass on the islands when its liquid glass is on; off keeps the notification soft material</string>
     <string name="mini_widen">Widen the lock screen island when quick functions are off</string>
     <string name="mini_normals_in_stack">Keep ordinary notifications off islands</string>
     <string name="mini_nav_keep_on">Keep the screen on while navigating</string>

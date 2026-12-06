@@ -150,6 +150,13 @@ private fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                                 push(MiniPlayerConfig.HEIGHT_RADIUS, heightDraft.roundToInt() / 2f)
                             },
                         )
+                        // Hyperlight's liquid glass, drawn on the island itself; off keeps the
+                        // notification row's recorded soft material (HyperLightGlass).
+                        SwitchPreference(title = stringResource(R.string.mini_hyperlight_glass),
+                            summary = stringResource(R.string.mini_hyperlight_glass_summary),
+                            checked = config.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS, false),
+                            enabled = ready,
+                            onCheckedChange = { push(MiniPlayerConfig.HYPERLIGHT_GLASS, it) })
                         // A switch was here and is gone: the islands take the ordinary notification's
                         // colours and soft glass and there is nothing to turn off. See
                         // MiniPlayerConfig.NOTIFICATION_MATERIAL.
