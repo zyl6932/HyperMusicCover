@@ -159,8 +159,9 @@ internal object AmapTransitIsland {
     @Volatile private var walkAsked = false
 
     /**
-     * Yields our custom 1239 island whenever Amap's native active walking-navigation Super Island
-     * (`1236`) is active or the current card is active walk navigation, avoiding dual-island conflict.
+     * Yields our custom 1239 island whenever Amap's native active walking/cycling navigation Super
+     * Island (`1236`) is active or the current card is active walk navigation, avoiding dual-island
+     * conflict even during intermodal cycling+transit trips where the transit leg is `waiting`.
      */
     internal fun shouldYieldToNativeWalk(
         cardKind: String,
@@ -169,9 +170,7 @@ internal object AmapTransitIsland {
     ): Boolean {
         if (simulating) return false
         if (cardKind == AmapTransitCard.Card.KIND_WALK_NAVI) return true
-        return walkIslandUp && (cardKind == AmapTransitCard.Card.KIND_WALK ||
-            cardKind == AmapTransitCard.Card.KIND_TRANSFER ||
-            cardKind == AmapTransitCard.Card.KIND_ARRIVAL)
+        return walkIslandUp
     }
 
     /**
