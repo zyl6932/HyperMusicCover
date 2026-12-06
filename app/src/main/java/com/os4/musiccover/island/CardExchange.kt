@@ -2,6 +2,7 @@ package com.os4.musiccover.island
 
 import com.os4.musiccover.cover.CoverMorphMotion
 import com.os4.musiccover.Main
+import com.os4.musiccover.Settings
 import com.os4.musiccover.Gen
 import com.os4.musiccover.Xp
 import android.view.Choreographer
@@ -449,7 +450,7 @@ internal class CardExchange(
             }
             val m = Mover(out, view, native)
             m.fromCard = true
-            m.cover = out == MUSIC_ISLAND && Main.coverModeOn()
+            m.cover = out == MUSIC_ISLAND && Main.coverModeOn() && !MiniPlayerRuntime.coverInIsland()
             // Leaves from where it is drawn and stays there: the row going up into the stack moves
             // it on the stack's side (the stack is laid out from the bottom up), and the pin may
             // still be holding it lower than the stack has it.
@@ -648,9 +649,10 @@ internal class CardExchange(
         }
         rowHost.trace("switch tap ${key.takeLast(6)} small=$small")
         val wasOut = x.movers[key]?.morph != null
-        requestUp(x, key, fromPill = !small, cover = key == MUSIC_ISLAND)
+        val toCover = key == MUSIC_ISLAND && !MiniPlayerRuntime.coverInIsland()
+        requestUp(x, key, fromPill = !small, cover = toCover)
         // The music opens the cover from any place, as from the pill (tapIsland).
-        if (key == MUSIC_ISLAND && !wasOut) {
+        if (toCover && !wasOut) {
             MiniPlayerRuntime.forgetRestoreScene()
             Main.miniPlayerEnterCover()
         }
@@ -668,6 +670,14 @@ internal class CardExchange(
      */
     fun openCover() {
         MiniPlayerRuntime.forgetRestoreScene()
+        val keepIsland = MiniPlayerRuntime.coverInIsland()
+        // When cover mode coexists with the lock screen island, tapping the music island first
+        // enters cover/lyrics in place; once cover is already showing, a tap expands the media card.
+        if (keepIsland && !Main.coverModeOn() && Settings.COVER_FEATURE.on()) {
+            Main.miniPlayerEnterCover()
+            return
+        }
+        val toCover = !keepIsland
         // A notification still on its way - opening, or springing back out after a pull too
         // short to collapse it - is not "out" yet to expandedKey, and the cover came up over it
         // with the timer's card left standing in the stack under the media card (filmed
@@ -686,17 +696,22 @@ internal class CardExchange(
                     MiniPlayerRuntime.noteTouch("cover: ${moving.takeLast(6)} moving, not taken in")
                     return
                 }
-                requestUp(x, MUSIC_ISLAND, inPill, cover = true)
+                requestUp(x, MUSIC_ISLAND, inPill, cover = toCover)
                 MiniPlayerRuntime.noteTouch("cover: ${moving.takeLast(6)} taken in, music up")
+                if (keepIsland) return
             }
             moving != null && flightState.rowWaitKey == moving -> {
                 noteDragMotion.noteDrag = null
                 noteMorphMotion.abandonNoteMorph(moving)
                 MiniPlayerRuntime.noteTouch("cover: ${moving.takeLast(6)} not opened")
             }
-            rowState.expandedKey()?.let { it != MUSIC_ISLAND } == true -> startExchange(MUSIC_ISLAND, toCover = true)
+            rowState.expandedKey()?.let { it != MUSIC_ISLAND } == true -> {
+                startExchange(MUSIC_ISLAND, toCover = toCover)
+                if (keepIsland) return
+            }
         }
-        Main.miniPlayerEnterCover()
+        if (keepIsland) MiniPlayerRuntime.openCardInstead()
+        else Main.miniPlayerEnterCover()
     }
 
     /**

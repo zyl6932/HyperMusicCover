@@ -497,13 +497,18 @@ public final class LockTaps {
         // the app's preview and it lags: seen at 1360 while the card was actually at 1700,
         // which as a boundary would be 340px of cover that answers no tap at all.
         float bottom;
-        View card = MediaCard.sCardGuarded;
-        if (card != null && card.isShown() && card.getHeight() > 0) {
-            int[] loc = new int[2];
-            card.getLocationOnScreen(loc);
-            bottom = loc[1];
+        float adaptiveFloor = Main.coverInIsland() ? Main.adaptiveFloorOnScreen() : Float.NaN;
+        if (!Float.isNaN(adaptiveFloor)) {
+            bottom = adaptiveFloor;
         } else {
-            bottom = MediaCard.sCardT > Main.sScreenH / 3 ? MediaCard.sCardT : Main.sScreenH * 0.62f;
+            View card = MediaCard.sCardGuarded;
+            if (card != null && card.isShown() && card.getHeight() > 0) {
+                int[] loc = new int[2];
+                card.getLocationOnScreen(loc);
+                bottom = loc[1];
+            } else {
+                bottom = MediaCard.sCardT > Main.sScreenH / 3 ? MediaCard.sCardT : Main.sScreenH * 0.62f;
+            }
         }
         if (y < top || y > bottom) return;
         if (Main.sCoverMode) {

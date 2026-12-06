@@ -2619,7 +2619,8 @@ public class Main extends XposedModule {
         // The clock's palette follows the picture behind it (PaletteThrottle.retriggerSoon).
         PaletteThrottle.INSTANCE.retriggerSoon(CoverPush.PALETTE_AFTER_PUSH_MS);
         // The cover is the media card's alone: the focus notifications stay out of the stack.
-        LockIslands.INSTANCE.setCoverMode(true);
+        // When cover coexists with the lock screen island, the island row itself manages them.
+        if (!MiniPlayerRuntime.coverInIsland()) LockIslands.INSTANCE.setCoverMode(true);
         MiniPlayerRuntime.refresh();
         CoverCardLayer.entering();
         Diagnostics.armTransitionTrace("entering cover mode");
@@ -2841,12 +2842,30 @@ public class Main extends XposedModule {
                 + " bouncer=" + bouncerUp() + " cc=" + controlCenterUp();
     }
 
+    public static boolean coverInIsland() {
+        return MiniPlayerRuntime.coverInIsland();
+    }
+
+    public static float adaptiveFloorOnScreen() {
+        return MiniPlayerRuntime.adaptiveFloorOnScreen();
+    }
+
+    public static void onCoverInIslandChanged() {
+        main().post(() -> {
+            LockLyrics.refresh();
+            CoverCardLayer.refresh();
+        });
+    }
+
     /**
-     * The lock screen's own media presentation holds: the card is up, no cover scene, the
-     * keyguard up. Awake or dozing, pad or no pad - those only stop the pill taking touches.
+     * The lock screen's own media presentation holds: the card is up, no cover scene (unless cover
+     * coexists with the lock screen island), the keyguard up. Awake or dozing, pad or no pad -
+     * those only stop the pill taking touches.
      */
     public static boolean miniPlayerPresentable() {
-        return MediaCard.sCardShowing && !coverSceneActive() && keyguardShowing();
+        return MediaCard.sCardShowing
+                && (!coverSceneActive() || MiniPlayerRuntime.coverInIsland())
+                && keyguardShowing();
     }
 
     /**
@@ -2941,8 +2960,8 @@ public class Main extends XposedModule {
     }
 
     private static boolean islandsDisplayEligible(boolean inCover) {
-        if (!inCover && coverSceneActive() || !screenOnCached() ||
-                !keyguardShowing() || !onKeyguardNow()) return false;
+        if (!inCover && coverSceneActive() && !MiniPlayerRuntime.coverInIsland()
+                || !screenOnCached() || !keyguardShowing() || !onKeyguardNow()) return false;
         long now = android.os.SystemClock.uptimeMillis();
         if (now - sMiniBouncerCheckedAt > 100L) {
             sMiniBouncerCheckedAt = now;
@@ -2966,6 +2985,8 @@ public class Main extends XposedModule {
             // This also adopts an upward swipe still settling when its artwork is tapped.
             if (MiniPlayerRuntime.prepareSceneEntry()) {
                 beginMiniMorph(true, !LockLyrics.willAttachOnEntry());
+            } else if (coverInIsland() && !LockLyrics.willAttachOnEntry()) {
+                beginCoverPageMorph(true);
             } else {
                 CoverMorphLayer.cancel();
             }
@@ -2982,7 +3003,7 @@ public class Main extends XposedModule {
         // the cover off (sTapSuppressed) so a track change does not put it back over the page,
         // and without this the swipe up on the pill went to the plain card - the card up, the
         // cover still held off, no picture behind it (#63).
-        MiniPlayerRuntime.rememberScene();
+        if (!coverInIsland()) MiniPlayerRuntime.rememberScene();
         LockLyrics.notePopTarget(MiniPlayerRuntime.musicIslandHomeOnScreen());
         exitFromTap("island opened from the cover");
     }
@@ -3069,7 +3090,13 @@ public class Main extends XposedModule {
     }
 
     public static float coverCardMediaTop() {
-        if (coverCardInAod()) return sScreenH * 0.70f;
+        if (coverCardInAod()) {
+            if (coverInIsland()) {
+                float floor = adaptiveFloorOnScreen();
+                if (!Float.isNaN(floor)) return floor;
+            }
+            return sScreenH * 0.70f;
+        }
         return liveMediaTop();
     }
 
@@ -3079,6 +3106,10 @@ public class Main extends XposedModule {
      * callers that must not follow the card through the doze's own transition.
      */
     public static float liveMediaTop() {
+        if (coverInIsland()) {
+            float floor = adaptiveFloorOnScreen();
+            if (!Float.isNaN(floor)) return floor;
+        }
         View card = MediaCard.sCardGuarded != null ? MediaCard.sCardGuarded : LockLyrics.card();
         if (card != null && card.isShown() && card.getHeight() > 0) {
             int[] xy = new int[2];
@@ -3843,6 +3874,22 @@ public class Main extends XposedModule {
     }
 
     /**
+     * Square-card morph for cover/lyrics transitions: from/to the music island's artwork slot when
+     * the native media card is hidden behind the island, otherwise from/to the card's thumbnail.
+     */
+    private static void beginCoverPageMorph(boolean toCover) {
+        if (MiniPlayerRuntime.nativeHeaderHidden()) {
+            if (MiniPlayerRuntime.musicIslandCentreOnScreen() != null) {
+                beginMiniMorph(toCover, true);
+            } else {
+                CoverMorphLayer.cancel();
+            }
+        } else {
+            beginMorph(toCover);
+        }
+    }
+
+    /**
      * For `op cardstate`: main-thread milliseconds of the last few tap toggles, the whole handler
      * and the morph's own start inside it, newest first - where a hitch at the start comes from.
      */
@@ -3887,12 +3934,15 @@ public class Main extends XposedModule {
     private static void exitFromTapNow(String why) {
         int from = LockLyrics.wantsAttached()
                 ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
+        if (coverInIsland() && MiniPlayerRuntime.nativeHeaderHidden()) {
+            LockLyrics.notePopTarget(MiniPlayerRuntime.musicIslandCentreOnScreen());
+        }
         boolean pillMorph = MiniPlayerRuntime.prepareSceneExit();
         if (!pillMorph) MiniPlayerRuntime.noteTouch("cover exit without the pill's morph: " + why);
         if (pillMorph) {
             beginMiniMorph(false, from == CoverMorphRoute.COVER);
         } else if (CoverMorphRoute.shouldMorph(from, CoverMorphRoute.NORMAL)) {
-            beginMorph(false);
+            beginCoverPageMorph(false);
         } else {
             CoverMorphLayer.cancel();
         }
@@ -3910,11 +3960,14 @@ public class Main extends XposedModule {
         // Guarded on the two questions onMediaUpdate asks before it does anything.
         int to = LockLyrics.willAttachOnEntry()
                 ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
+        if (coverInIsland() && MiniPlayerRuntime.nativeHeaderHidden()) {
+            LockLyrics.notePopOrigin(MiniPlayerRuntime.musicIslandCentreOnScreen());
+        }
         if (Settings.AUTO.on() && MediaCard.sCardShowing && MiniPlayerRuntime.prepareSceneEntry()) {
             beginMiniMorph(true, to == CoverMorphRoute.COVER);
         } else if (Settings.AUTO.on() && MediaCard.sCardShowing
                 && CoverMorphRoute.shouldMorph(CoverMorphRoute.NORMAL, to)) {
-            beginMorph(true);
+            beginCoverPageMorph(true);
         } else {
             CoverMorphLayer.cancel();
         }
@@ -4597,6 +4650,7 @@ public class Main extends XposedModule {
                 : bouncerUp() ? "the bouncer is up"
                 : controlCenterUp() ? "the control centre is up"
                 : ChargeAnim.chargeAnimUp() ? "the charging animation is up"
+                : ImmersiveHost.holdsClock() ? "an immersive page is open"
                 : !MediaCard.sCardKnown ? "the card is not known"
                 : !MediaCard.sCardShowing ? "no track on the card"
                 : null;
@@ -4614,13 +4668,24 @@ public class Main extends XposedModule {
             return "blocked: this track has no lyrics";
         }
         long t0 = android.os.SystemClock.uptimeMillis();
+        if (!sCoverMode && coverInIsland() && Settings.COVER_FEATURE.on()) {
+            // In lock screen island state with cover currently off (e.g. collapsed by default or
+            // dismissed by a single tap), a two-finger tap brings up cover/lyrics in place without
+            // expanding the media card.
+            miniPlayerEnterCover();
+            LockTaps.sTwoWhy = "entered cover in island ("
+                    + (LockLyrics.sTapHidden ? "cover" : "lyrics") + ") in "
+                    + (android.os.SystemClock.uptimeMillis() - t0) + "ms";
+            MediaCard.kickCardFrame();
+            return null;
+        }
         if (sCoverMode) {
             int from = LockLyrics.wantsAttached()
                     ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
             int to = LockLyrics.willAttachAfterTapToggle()
                     ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
             if (CoverMorphRoute.shouldMorph(from, to)) {
-                beginMorph(to == CoverMorphRoute.COVER);
+                beginCoverPageMorph(to == CoverMorphRoute.COVER);
             }
         }
         LockLyrics.toggleByTap(sTrackKey, sWatched);

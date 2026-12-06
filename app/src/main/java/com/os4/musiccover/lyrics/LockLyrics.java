@@ -680,6 +680,8 @@ public final class LockLyrics {
     private static final int BAND_RECORDED = 1;
     /** ... off the card fraction LockPreview.kt carries for a phone nothing was measured on. */
     private static final int BAND_DEFAULT = 2;
+    /** ... above the lock screen island (and any visible notification/card above it). */
+    private static final int BAND_ISLAND = 3;
     /**
      * The card's own share of the screen - the same fraction the app's preview falls back to
      * (LockPreview.kt's SAMPLE_CARD_T), so that a phone which has never had a card measured puts
@@ -723,6 +725,13 @@ public final class LockLyrics {
      * edge: a phone that has never measured a card does not move when the first one arrives.
      */
     static float bandBottomOnScreen() {
+        if (Main.coverInIsland()) {
+            float floor = Main.adaptiveFloorOnScreen();
+            if (!Float.isNaN(floor)) {
+                setBandSource(BAND_ISLAND);
+                return floor;
+            }
+        }
         View c = card();
         int y = Integer.MIN_VALUE;
         if (c != null && c.isShown() && c.isAttachedToWindow()) {
@@ -800,6 +809,8 @@ public final class LockLyrics {
                 return "recorded";
             case BAND_DEFAULT:
                 return "default";
+            case BAND_ISLAND:
+                return "island";
             default:
                 return "?";
         }
