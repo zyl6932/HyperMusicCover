@@ -40,6 +40,7 @@ import com.os4.musiccover.ui.util.PageScaffold
 import com.os4.musiccover.ui.util.LocalOs4Ui
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import com.os4.musiccover.ui.util.AppCard
+import com.os4.musiccover.ui.util.FoldUnder
 import com.os4.musiccover.ui.util.firstCard
 import com.os4.musiccover.ui.util.nextCard
 import kotlin.math.roundToInt
@@ -116,6 +117,9 @@ internal fun LyricStylePageView(
         val json = LyricAppearance.DEFAULT.toJson()
         module = module.copy(
             lyricsAlign = 0,
+            padLandscape = false,
+            padLyricSide = 0,
+            padLyricExpand = false,
             lyricSizeSp = DEFAULT_SIZE,
             lyricBgSizeSp = DEFAULT_BG_SIZE,
             lyricTransSizeSp = DEFAULT_TRANS_SIZE,
@@ -128,6 +132,9 @@ internal fun LyricStylePageView(
             lyricAppearance = json,
         )
         ModuleBridge.setLyricsAlign(context, 0)
+        ModuleBridge.setPadLandscape(context, false)
+        ModuleBridge.setPadLyricSide(context, 0)
+        ModuleBridge.setPadLyricExpand(context, false)
         ModuleBridge.setLyricStyle(context, "size", DEFAULT_SIZE)
         ModuleBridge.setLyricStyle(context, "bgsize", DEFAULT_BG_SIZE)
         ModuleBridge.setLyricStyle(context, "transsize", DEFAULT_TRANS_SIZE)
@@ -268,6 +275,43 @@ internal fun LyricStylePageView(
                             ModuleBridge.setLyricsAlign(context, it)
                         },
                     )
+                    SwitchPreference(
+                        title = stringResource(R.string.lyrics_pad_landscape),
+                        summary = stringResource(R.string.lyrics_pad_landscape_summary),
+                        checked = module.padLandscape,
+                        enabled = enabled,
+                        onCheckedChange = {
+                            module = module.copy(padLandscape = it)
+                            ModuleBridge.setPadLandscape(context, it)
+                        },
+                    )
+                    FoldUnder(module.padLandscape, settled = enabled) {
+                        Column {
+                            AppDropdownPreference(
+                                title = stringResource(R.string.lyrics_pad_side),
+                                items = listOf(
+                                    stringResource(R.string.lyrics_pad_side_left),
+                                    stringResource(R.string.lyrics_pad_side_right),
+                                ),
+                                selectedIndex = module.padLyricSide.coerceIn(0, 1),
+                                enabled = enabled,
+                                onSelectedIndexChange = {
+                                    module = module.copy(padLyricSide = it)
+                                    ModuleBridge.setPadLyricSide(context, it)
+                                },
+                            )
+                            SwitchPreference(
+                                title = stringResource(R.string.lyrics_pad_expand),
+                                summary = stringResource(R.string.lyrics_pad_expand_summary),
+                                checked = module.padLyricExpand,
+                                enabled = enabled,
+                                onCheckedChange = {
+                                    module = module.copy(padLyricExpand = it)
+                                    ModuleBridge.setPadLyricExpand(context, it)
+                                },
+                            )
+                        }
+                    }
                     SwitchPreference(
                         title = stringResource(R.string.lyrics_trans),
                         checked = module.lyricsTrans,

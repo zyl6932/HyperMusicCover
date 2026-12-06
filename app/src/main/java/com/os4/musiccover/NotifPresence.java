@@ -1,5 +1,6 @@
 package com.os4.musiccover;
 
+import com.os4.musiccover.clock.ClockCollapse;
 import com.os4.musiccover.island.MiniPlayerRuntime;
 import java.lang.reflect.Method;
 
@@ -73,7 +74,12 @@ public final class NotifPresence {
      * instead: the big weekday and date stacked under the time (screenshots 2026-10-14 17:34).
      */
     private static boolean wanted(boolean systemSays) {
-        if (LockHold.clockHeld()) return true;
+        if (LockHold.clockHeld()) {
+            // Pad landscape displays the full-size big clock on the right half rather than the
+            // collapsed notification layout, so avoid forcing compact notification templates.
+            if (ClockCollapse.padSplit()) return false;
+            return true;
+        }
         return systemSays && rowsShowing();
     }
 
@@ -119,6 +125,26 @@ public final class NotifPresence {
                 sOurs = false;
             }
         });
+    }
+
+    /**
+     * Synchronously applies the current notification presence on the main thread so an immediate
+     * clock exit measures the OEM's real post-cover layout on its very first frame.
+     */
+    public static void recheckNow() {
+        final Object panel = sPanel;
+        final Method m = sUpdate;
+        if (panel == null || m == null) return;
+        sCheckedAt = android.os.SystemClock.uptimeMillis();
+        if (wanted(sSystemSays) == shown(panel)) return;
+        sOurs = true;
+        try {
+            m.invoke(null, panel, sSystemSays);
+        } catch (Throwable t) {
+            Xp.w(Main.TAG + "notification presence sync re-throw failed: " + t);
+        } finally {
+            sOurs = false;
+        }
     }
 
     /**

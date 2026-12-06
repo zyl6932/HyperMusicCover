@@ -146,7 +146,7 @@ public final class CoverPush {
         if (art == null) { Xp.log(Main.TAG + "pushart: no album art"); return; }
         if (Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD) CoverCardLayer.publish(art);
         MotionCover.onCover(Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD);
-        int w = Main.sScreenW, h = Main.sScreenH;
+        int w = Main.screenWidth(), h = Main.screenHeight();
         if (!Main.sVideoWallpaper && Main.sWpComposes) {
             // The source goes over instead of the composed picture, and the wallpaper process
             // composes it for itself. Measured before this, on the path below: composing took
@@ -433,7 +433,7 @@ public final class CoverPush {
                         iv.setAlpha(0f);
                         armCoverFade();
                     }
-                    Xp.log(Main.TAG + "video cover shown " + Main.sScreenW + "x" + Main.sScreenH
+                    Xp.log(Main.TAG + "video cover shown " + Main.screenWidth() + "x" + Main.screenHeight()
                             + " bias=" + Settings.BIAS.get() + (isNew ? " (new view)" : "")
                             + (artChanged ? " (new album)" : "")
                             + (wantBlur ? " (frosted)" : " (sharp)")
@@ -1417,7 +1417,7 @@ public final class CoverPush {
                     // be the last album, and a guess that misses is work for nothing.
                     Bitmap art = AlbumArt.albumArt(ctx, false);
                     if (art == null) return;
-                    int w = Main.sScreenW, h = Main.sScreenH;
+                    int w = Main.screenWidth(), h = Main.screenHeight();
                     boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;
                     String key = preKey(art, w, h, card);
                     long now = android.os.SystemClock.uptimeMillis();
@@ -1471,7 +1471,7 @@ public final class CoverPush {
         }
         if (android.os.SystemClock.uptimeMillis() >= sKeptUntil) return false;
         boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;
-        if (!layoutKey(Main.sScreenW, Main.sScreenH, card).equals(sKeptLayout)) return false;
+        if (!layoutKey(Main.screenWidth(), Main.screenHeight(), card).equals(sKeptLayout)) return false;
         String title = sKeptTitle;
         return title != null && title.equals(Main.watchedTitle());
     }
@@ -1836,12 +1836,13 @@ public final class CoverPush {
             // texture the keyguard uploads, and every track change then has to rescale the
             // composed cover to it - on both sides. The home wallpaper here is 1579x3432, which
             // cost ~100ms a track for nothing: the picture is only ever shown on this screen.
-            Bitmap fitted = home.getWidth() == Main.sScreenW && home.getHeight() == Main.sScreenH
-                    ? home : centerCrop(home, Main.sScreenW, Main.sScreenH);
+            int sw = Main.screenWidth(), sh = Main.screenHeight();
+            Bitmap fitted = home.getWidth() == sw && home.getHeight() == sh
+                    ? home : centerCrop(home, sw, sh);
             wm.setBitmap(fitted, null, true, android.app.WallpaperManager.FLAG_LOCK);
             if (fitted != home) fitted.recycle();
             if (owned[0]) home.recycle();
-            Xp.log(Main.TAG + "lock wallpaper set at " + Main.sScreenW + "x" + Main.sScreenH
+            Xp.log(Main.TAG + "lock wallpaper set at " + sw + "x" + sh
                     + "; the keyguard engine will be rebuilt");
             wallpaperDiag(ctx, wm, "after copying home into lock");
             return true;
@@ -1922,7 +1923,7 @@ public final class CoverPush {
         // two must not both run, and if this one does, the user's depth cut-out goes with it:
         // MIUI segments the wallpaper the picker set, and nothing re-analyses a file we wrote.
         if (Main.sTexFit) return;
-        int sw = Main.sScreenW, sh = Main.sScreenH;
+        int sw = Main.screenWidth(), sh = Main.screenHeight();
         if (sw <= 0 || sh <= 0) return;
         int w = 0, h = 0;
         try {
@@ -2239,7 +2240,7 @@ public final class CoverPush {
     private static void wallpaperDiag(Context ctx, android.app.WallpaperManager wm, String why) {
         try {
             StringBuilder sb = new StringBuilder();
-            sb.append("screen=").append(Main.sScreenW).append('x').append(Main.sScreenH);
+            sb.append("screen=").append(Main.screenWidth()).append('x').append(Main.screenHeight());
             try {
                 android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
                 sb.append(" display=").append(dm.widthPixels).append('x')

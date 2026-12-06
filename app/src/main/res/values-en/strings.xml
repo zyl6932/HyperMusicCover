@@ -198,6 +198,13 @@
     <string name="lyrics_align_left">Left</string>
     <string name="lyrics_align_center">Center</string>
     <string name="lyrics_align_right">Right</string>
+    <string name="lyrics_pad_landscape">Pad landscape layout</string>
+    <string name="lyrics_pad_landscape_summary">Use left/right split layout on landscape tablets; turn off for default layout</string>
+    <string name="lyrics_pad_side">Pad landscape lyric side</string>
+    <string name="lyrics_pad_side_left">Left</string>
+    <string name="lyrics_pad_side_right">Right</string>
+    <string name="lyrics_pad_expand">Expand lyric vertical area</string>
+    <string name="lyrics_pad_expand_summary">Extend lyrics vertically with comfortable top/bottom margins independent of clock and notifications</string>
     <string name="lyrics_hdr">HDR highlight</string>
     <string name="lyrics_hdr_unsupported">This screen does not support HDR</string>
     <string name="lyrics_keep_on">Keep the screen on for lyrics</string>

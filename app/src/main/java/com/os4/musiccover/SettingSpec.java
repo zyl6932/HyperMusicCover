@@ -132,6 +132,12 @@ public final class SettingSpec {
     public static final SettingSpec LYRIC_ONLINE = bool("lyriconline", true);
     /** 0 left, 1 centre, 2 right. */
     public static final SettingSpec LYRIC_ALIGN = integer("lyricalign", 0, 0, 2);
+    /** Enable Pad landscape split-screen layout (lyrics on one half, clock + notifications on the other). */
+    public static final SettingSpec PAD_LANDSCAPE = bool("padlandscape", false);
+    /** Pad landscape split lyrics side: 0 left (clock + notifications right), 1 right. */
+    public static final SettingSpec PAD_LYRIC_SIDE = integer("padlyricside", 0, 0, 1);
+    /** Expand Pad landscape lyrics band toward top/bottom screen edges with comfortable margins. */
+    public static final SettingSpec PAD_LYRIC_EXPAND = bool("padlyricexpand", false);
     /** The lead's, the translation's and the backing vocal's size, in sp. */
     public static final SettingSpec LYRIC_SIZE = real("lyricsize", 25f);
     public static final SettingSpec LYRIC_BG_SIZE = real("lyricbgsize", 17f);

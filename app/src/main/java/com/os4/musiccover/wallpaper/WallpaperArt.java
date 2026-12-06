@@ -200,7 +200,7 @@ public final class WallpaperArt {
                 CoverCompose.Source s = CoverCompose.readSource(src);
                 if (s != null) {
                     WallpaperProbe.sArt = WallpaperProbe.sCardMode ? CoverCompose.cardBackground(s.src, s.w, s.h)
-                            : CoverCompose.composeWallpaper(s.src, s.w, s.h, s.bias);
+                            : CoverCompose.composeWallpaper(s.src, s.w, s.h, s.w, s.h, s.bias);
                     WallpaperProbe.sAsks = 0;
                     Xp.log(WallpaperProbe.TAG + "art restored from the saved source " + WallpaperProbe.describe(WallpaperProbe.sArt));
                     return;
@@ -501,8 +501,9 @@ public final class WallpaperArt {
 
     private static Composed compose(CoverCompose.Source s, boolean cardMode, long key, int w, int h) {
         Bitmap sharp = cardMode ? CoverCompose.cardBackground(s.src, w, h)
-                : CoverCompose.composeWallpaper(s.src, w, h, s.bias);
-        Bitmap frost = CoverCompose.frostedSmallFor(s.src, w, h, cardMode ? 0.5f : s.bias);
+                : CoverCompose.composeWallpaper(s.src, w, h, s.w, s.h, s.bias);
+        Bitmap frost = CoverCompose.frostedSmallFor(
+                s.src, w, h, s.w, s.h, cardMode ? 0.5f : s.bias);
         return new Composed(key, sharp, frost);
     }
 
