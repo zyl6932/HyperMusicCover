@@ -171,6 +171,9 @@ public final class ModuleState {
             setting(Settings.LYRIC_ROMA),
             setting(Settings.LYRIC_ONLINE),
             setting(Settings.LYRIC_ALIGN),
+            setting(Settings.PAD_LANDSCAPE),
+            setting(Settings.PAD_LYRIC_SIDE),
+            setting(Settings.PAD_LYRIC_EXPAND),
             // lyricmaxlines is not read: every overlapping line is lit, see LyricFocus.
             setting(Settings.LYRIC_STYLE),
             setting(Settings.LYRIC_APPEARANCE),

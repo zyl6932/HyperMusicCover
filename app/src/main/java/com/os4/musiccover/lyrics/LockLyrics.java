@@ -103,6 +103,9 @@ public final class LockLyrics {
         });
         Settings.LYRIC_ONLINE.apply((c, v) -> setOnline(v));
         Settings.LYRIC_ALIGN.apply((c, v) -> setAlign(v));
+        Settings.PAD_LANDSCAPE.apply((c, v) -> setPadLandscape(v));
+        Settings.PAD_LYRIC_SIDE.apply((c, v) -> setPadLyricSide(v));
+        Settings.PAD_LYRIC_EXPAND.apply((c, v) -> setPadLyricExpand(v));
         Settings.LYRIC_STYLE.apply((c, v) -> setStyle(v));
         Settings.LYRIC_APPEARANCE.apply((c, v) -> {
             setAppearance(v);
@@ -176,6 +179,38 @@ public final class LockLyrics {
         int next = mode <= ALIGN_LEFT ? ALIGN_LEFT : Math.min(mode, ALIGN_RIGHT);
         if (next == Settings.LYRIC_ALIGN.get()) return false;
         Settings.LYRIC_ALIGN.set(next);
+        LyricView view = sView;
+        if (view != null) view.kick();
+        return true;
+    }
+
+    /** Toggles Pad landscape split layout and refreshes clock, lyrics, notifications, and cover card. */
+    public static boolean setPadLandscape(boolean on) {
+        if (on == Settings.PAD_LANDSCAPE.on()) return false;
+        Settings.PAD_LANDSCAPE.set(on);
+        LyricView view = sView;
+        if (view != null) view.kick();
+        ClockCollapse.refresh();
+        CoverCardLayer.refresh();
+        return true;
+    }
+
+    /** Switches which half of a landscape Pad holds pure lyrics (0 left, 1 right). */
+    public static boolean setPadLyricSide(int side) {
+        int next = side <= 0 ? 0 : 1;
+        if (next == Settings.PAD_LYRIC_SIDE.get()) return false;
+        Settings.PAD_LYRIC_SIDE.set(next);
+        LyricView view = sView;
+        if (view != null) view.kick();
+        ClockCollapse.refresh();
+        CoverCardLayer.refresh();
+        return true;
+    }
+
+    /** Toggles expanded vertical lyrics band on Pad landscape split mode. */
+    public static boolean setPadLyricExpand(boolean on) {
+        if (on == Settings.PAD_LYRIC_EXPAND.on()) return false;
+        Settings.PAD_LYRIC_EXPAND.set(on);
         LyricView view = sView;
         if (view != null) view.kick();
         return true;

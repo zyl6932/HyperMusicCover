@@ -1,5 +1,6 @@
 package com.os4.musiccover.cover;
 import com.os4.musiccover.Main;
+import com.os4.musiccover.PadLayout;
 import com.os4.musiccover.Settings;
 import com.os4.musiccover.Xp;
 import com.os4.musiccover.card.CardSpring;
@@ -61,9 +62,12 @@ public final class CoverCardLayer extends View implements Choreographer.FrameCal
     private final RectF square = new RectF();
     /** Per-frame scratch, kept rather than allocated on every draw. */
     private final int[] tmpLoc = new int[2];
+    private final float[] padBand = new float[2];
     private ViewTreeObserver geometryObserver;
     private ViewTreeObserver.OnPreDrawListener geometryListener;
     private boolean lastLockEligible;
+    private boolean lastPadSplit;
+    private boolean lastPadRight;
     private int lastWidth = -1, lastHeight = -1, lastTop = Integer.MIN_VALUE;
     private float lastClock = Float.NaN, lastMedia = Float.NaN;
 
@@ -202,14 +206,19 @@ public final class CoverCardLayer extends View implements Choreographer.FrameCal
                 if (wash.getVisibility() == VISIBLE) wash.fit();
                 int[] loc = tmpLoc;
                 getLocationOnScreen(loc);
+                boolean padSplit = ClockCollapse.padSplit();
+                boolean padRight = ClockCollapse.padLyricsOnRight();
                 float clock = ClockCollapse.contentBottomFor(CoverCardLayer.this);
                 float media = ClockCollapse.unzoomY(CoverCardLayer.this, Main.coverCardMediaTop());
                 if (lastWidth != getWidth() || lastHeight != getHeight() || lastTop != loc[1]
+                        || lastPadSplit != padSplit || (padSplit && lastPadRight != padRight)
                         || Float.floatToIntBits(lastClock) != Float.floatToIntBits(clock)
                         || Float.floatToIntBits(lastMedia) != Float.floatToIntBits(media)) {
                     lastWidth = getWidth();
                     lastHeight = getHeight();
                     lastTop = loc[1];
+                    lastPadSplit = padSplit;
+                    lastPadRight = padRight;
                     lastClock = clock;
                     lastMedia = media;
                     // In this frame, not the next: the card has already been moved for it.
@@ -656,6 +665,7 @@ public final class CoverCardLayer extends View implements Choreographer.FrameCal
      * the clock's own pace - no gap before it, and no place of its own that it has to jump from.
      */
     private float reveal() {
+        if (ClockCollapse.padSplit()) return MediaCard.cardProgress();
         CoverCardStyle.Rect r = restPlace;
         float clock = ClockCollapse.contentBottomFor(this);
         if (r == null || Float.isNaN(clock) || r.side <= 0f) return 0f;
@@ -675,11 +685,23 @@ public final class CoverCardLayer extends View implements Choreographer.FrameCal
      * not this layer, so a place taken from their layout sat still while they came in round it.
      */
     private CoverCardStyle.Rect placeNow() {
-        float clock = ClockCollapse.contentBottomFor(this);
-        float media = ClockCollapse.unzoomY(this, Main.coverCardMediaTop());
         int[] loc = tmpLoc;
         getLocationOnScreen(loc);
-        return style.place(getWidth(), getHeight(), getResources().getDisplayMetrics().density,
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (ClockCollapse.padSplit()) {
+            float lyricFloor = ClockCollapse.unzoomY(this,
+                    Main.lyricHalfFloorOnScreen(dm.widthPixels, dm.heightPixels));
+            if (PadLayout.leftBandBounds(dm.heightPixels, dm.density,
+                    ClockCollapse.safeTopInset(this), ClockCollapse.safeBottomInset(this),
+                    lyricFloor, padBand)) {
+                return style.placeInHalf(getWidth(), getHeight(), dm.density,
+                        padBand[0] - loc[1], padBand[1] - loc[1],
+                        ClockCollapse.padLyricsOnRight());
+            }
+        }
+        float clock = ClockCollapse.contentBottomFor(this);
+        float media = ClockCollapse.unzoomY(this, Main.coverCardMediaTop());
+        return style.place(getWidth(), getHeight(), dm.density,
                 clock - loc[1], media - loc[1]);
     }
 
@@ -762,6 +784,10 @@ public final class CoverCardLayer extends View implements Choreographer.FrameCal
      * the place the doze is not allowed to re-derive. Anything unreadable, or no room, keeps held.
      */
     private CoverCardStyle.Rect aodPlace(CoverCardStyle.Rect held) {
+        if (ClockCollapse.padSplit()) {
+            aodPlaceNote = "pad-left-held";
+            return held;
+        }
         // Where the dozing clock is drawn, not the pose: inside the doze the two part by the
         // OEM's zoom and shifts (24px, which was the whole of what was left off-centre).
         float clock = ClockCollapse.contentBottomDrawn();

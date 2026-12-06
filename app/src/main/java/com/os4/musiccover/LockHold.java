@@ -54,6 +54,11 @@ public final class LockHold {
         return !sOwners.isEmpty();
     }
 
+    /** Whether music cover mode alone owns the lock screen (not an immersive scene). */
+    public static boolean coverOwnedOnly() {
+        return sOwners.contains(Owner.COVER) && !sOwners.contains(Owner.IMMERSIVE);
+    }
+
     /** The clock is still flying home from [o] giving the lock screen back. */
     public static boolean exitingFor(Owner o) {
         return sExitOwner == o && ClockCollapse.phase() != ClockCollapse.Phase.OFF;

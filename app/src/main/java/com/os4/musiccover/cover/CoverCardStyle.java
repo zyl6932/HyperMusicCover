@@ -154,6 +154,38 @@ public final class CoverCardStyle {
         return new Rect((width - side) * 0.5f, y, side);
     }
 
+    /**
+     * Places the square cover centred inside the left half [0, width / 2] on Pad landscape,
+     * keeping clear of bezel, centre divider, and vertical bounds [topBound, bottomBound].
+     */
+    public Rect placeInLeftHalf(float width, float height, float density,
+                                float topBound, float bottomBound) {
+        return placeInHalf(width, height, density, topBound, bottomBound, false);
+    }
+
+    /**
+     * Places the square cover centred inside either the left or right half on Pad landscape,
+     * keeping clear of bezel, centre divider, and vertical bounds [topBound, bottomBound].
+     */
+    public Rect placeInHalf(float width, float height, float density,
+                            float topBound, float bottomBound, boolean rightHalf) {
+        if (!(width > 0f && height > 0f && density > 0f)
+                || !Float.isFinite(width) || !Float.isFinite(height)
+                || !Float.isFinite(density)
+                || !Float.isFinite(topBound) || !Float.isFinite(bottomBound)) return null;
+        float gap = GAP_DP * density;
+        float halfW = width * 0.5f;
+        float top = Math.max(0f, topBound) + gap;
+        float bottom = Math.min(height, bottomBound) - gap;
+        float room = Math.min(halfW - 2f * gap, bottom - top);
+        float least = 96f * density;
+        if (room < least || !Float.isFinite(room)) return null;
+        float side = Math.max(least, room * fill);
+        float y = top + (bottom - top - side) * pos;
+        float x = (rightHalf ? halfW : 0f) + (halfW - side) * 0.5f;
+        return new Rect(x, y, side);
+    }
+
     public static final class Rect {
         public final float x, y, side;
         public Rect(float x, float y, float side) {

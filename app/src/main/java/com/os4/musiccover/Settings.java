@@ -1051,6 +1051,23 @@ public final class Settings {
             .file("lyricalign", () -> String.valueOf(Settings.LYRIC_ALIGN.get()),
                     v -> Settings.LYRIC_ALIGN.set(Settings.LYRIC_ALIGN.checked(Integer.parseInt(v))));
 
+    /** Enable Pad landscape split-screen layout (lyrics on one half, clock + notifications on the other). */
+    public static final Bool PAD_LANDSCAPE = new Bool(SettingSpec.PAD_LANDSCAPE)
+            .op("padlandscape", "on", Absent.TOGGLE)
+            .file("padlandscape");
+
+    /** Pad landscape split lyrics side: 0 left (clock + notifications right), 1 right. */
+    public static final Int PAD_LYRIC_SIDE = new Int(SettingSpec.PAD_LYRIC_SIDE)
+            .op("padlyricside", "v", Absent.KEEP).save(Save.SOON)
+            .clamp(v -> v <= 0 ? 0 : 1)
+            .file("padlyricside", () -> String.valueOf(Settings.PAD_LYRIC_SIDE.get()),
+                    v -> Settings.PAD_LYRIC_SIDE.set(Settings.PAD_LYRIC_SIDE.checked(Integer.parseInt(v))));
+
+    /** Expand Pad landscape lyrics band toward top/bottom screen edges with comfortable margins. */
+    public static final Bool PAD_LYRIC_EXPAND = new Bool(SettingSpec.PAD_LYRIC_EXPAND)
+            .op("padlyricexpand", "on", Absent.TOGGLE)
+            .file("padlyricexpand");
+
     /**
      * Immutable snapshot: the UI, renderer and state loader all use the same validated values. The
      * three sizes and three weights are the user's (the 歌词外观 page); the band's other three
