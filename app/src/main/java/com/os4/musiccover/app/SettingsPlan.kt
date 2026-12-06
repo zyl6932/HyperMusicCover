@@ -51,6 +51,7 @@ internal object SettingsPlan {
         SettingSpec.LYRIC_TRANS_WEIGHT,
         SettingSpec.LYRIC_APPEARANCE,
         SettingSpec.TRANSIT,
+        SettingSpec.TRANSIT_WAIT_CD,
         SettingSpec.PICKUP,
         SettingSpec.PICKUP_CARD,
     )

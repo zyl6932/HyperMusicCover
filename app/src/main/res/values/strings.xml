@@ -250,6 +250,15 @@
 
     <!-- The bus and subway trip's page, which the features page opens: one switch. -->
     <string name="transit_enabled">地铁行程上岛</string>
+    <string name="transit_wait_cd_title">候车胶囊显示倒计时</string>
+    <string name="transit_wait_cd_summary">开启时左侧显示几分钟；关闭时显示开往方向</string>
+    <string name="transit_showcase_title">全流程上岛演示</string>
+    <string name="transit_showcase_summary">逐步测试公交、地铁与换乘的全部状态</string>
+    <string name="transit_showcase_progress">第 %1$d/%2$d 步 · %3$s</string>
+    <string name="transit_showcase_start">开始</string>
+    <string name="transit_showcase_next">下一个</string>
+    <string name="transit_showcase_stop">结束</string>
+    <string name="transit_showcase_unreached">未连上高德地图，请先打开高德并确认已勾选作用域</string>
     <string name="commute_title">地铁通勤</string>
     <string name="commute_learn">学习通勤路线</string>
     <string name="commute_learn_summary">存在本机，30天后自动删除</string>

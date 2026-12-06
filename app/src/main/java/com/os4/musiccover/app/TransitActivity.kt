@@ -9,12 +9,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -24,10 +28,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.os4.musiccover.ui.component.SettingsNotices
 import com.os4.musiccover.ui.screen.features.TransitDemo
 import com.os4.musiccover.ui.theme.AppTheme
@@ -38,6 +46,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -136,6 +145,21 @@ private fun TransitPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                             module = module.copy(transit = it)
                             ModuleBridge.setTransit(context, it)
                         })
+                    FoldUnder(enabled && module.transit, settled = enabled) {
+                        Column {
+                            SwitchPreference(
+                                title = stringResource(R.string.transit_wait_cd_title),
+                                summary = stringResource(R.string.transit_wait_cd_summary),
+                                checked = module.transitWaitCd,
+                                enabled = enabled,
+                                onCheckedChange = {
+                                    module = module.copy(transitWaitCd = it)
+                                    ModuleBridge.setTransitWaitCd(context, it)
+                                },
+                            )
+                            ShowcaseRow()
+                        }
+                    }
                 }
             }
         }
@@ -269,5 +293,99 @@ private fun CommuteSection(refreshKey: Int) {
                 },
                 role = AppDialogButtonRole.Primary)
         }
+    }
+}
+
+/**
+ * Step-by-step Super Island preview inside「地铁通勤」: Start -> Next -> ... -> End,
+ * driving [AmapTransitShowcase] inside 高德's process so all 16 card states can be inspected.
+ */
+@Composable
+private fun ShowcaseRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var stepIndex by remember { mutableIntStateOf(-1) }
+    var totalSteps by remember { mutableIntStateOf(0) }
+    var stepLabel by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorHint by remember { mutableStateOf("") }
+    val unreached = stringResource(R.string.transit_showcase_unreached)
+
+    BasicComponent(
+        title = stringResource(R.string.transit_showcase_title),
+        summary = when {
+            errorHint.isNotEmpty() -> errorHint
+            stepIndex >= 0 && totalSteps > 0 -> stringResource(
+                R.string.transit_showcase_progress, stepIndex + 1, totalSteps, stepLabel)
+            else -> stringResource(R.string.transit_showcase_summary)
+        },
+        endActions = {
+            if (stepIndex < 0) {
+                ShowcasePill(stringResource(R.string.transit_showcase_start), primary = true, enabled = !busy) {
+                    busy = true
+                    scope.launch {
+                        val res = ModuleBridge.transitShowcase(context, 0)
+                        busy = false
+                        if (res.ok && res.total > 0) {
+                            stepIndex = 0
+                            totalSteps = res.total
+                            stepLabel = res.label
+                            errorHint = ""
+                        } else {
+                            errorHint = unreached
+                        }
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (stepIndex + 1 < totalSteps) {
+                        ShowcasePill(stringResource(R.string.transit_showcase_next), primary = true, enabled = !busy) {
+                            val next = stepIndex + 1
+                            busy = true
+                            scope.launch {
+                                val res = ModuleBridge.transitShowcase(context, next)
+                                busy = false
+                                if (res.ok) {
+                                    stepIndex = next
+                                    if (res.total > 0) totalSteps = res.total
+                                    stepLabel = res.label
+                                    errorHint = ""
+                                } else {
+                                    errorHint = unreached
+                                }
+                            }
+                        }
+                    }
+                    ShowcasePill(stringResource(R.string.transit_showcase_stop), primary = false, enabled = !busy) {
+                        busy = true
+                        scope.launch {
+                            ModuleBridge.transitShowcase(context, null)
+                            busy = false
+                            stepIndex = -1
+                            stepLabel = ""
+                            errorHint = ""
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ShowcasePill(text: String, primary: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val bg = if (primary) MiuixTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+    else MiuixTheme.colorScheme.secondaryContainer
+    val fg = if (primary) MiuixTheme.colorScheme.primary
+    else MiuixTheme.colorScheme.onSecondaryContainer
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
