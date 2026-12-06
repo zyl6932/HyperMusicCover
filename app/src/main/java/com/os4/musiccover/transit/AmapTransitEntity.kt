@@ -83,6 +83,9 @@ internal object AmapTransitEntity {
         id: String,
         walkNavi: JSONObject? = null,
         nextArrivals: JSONArray? = null,
+        groupRemainDist: Int = -1,
+        groupRemainTime: Int = -1,
+        altArrivals: JSONArray? = null,
     ): JSONObject {
         val fits = fits(plan, capsules)
         val segs = if (fits) plan!!.optJSONArray("segmentlist") else null
@@ -106,6 +109,9 @@ internal object AmapTransitEntity {
         val leg = navi.optJSONObject(current)
         if (leg != null && AmapTransitCard.busOrSubway(leg.optString("transportType"))) {
             live(leg, live, fallback, card, exit, plan != null && fits)
+            if (altArrivals != null && altArrivals.length() > 0) {
+                leg.put("alternatives", altArrivals)
+            }
         } else if (nextArrivals != null && nextArrivals.length() > 0) {
             // Walk-to-station: attach live arrivals for the upcoming ride so the expanded card can show countdown.
             for (k in current + 1 until navi.length()) {
@@ -152,6 +158,8 @@ internal object AmapTransitEntity {
         }
         // 高德's walking navigation of the current walk, its channel 101 body (AmapTransitCard.WalkNavi).
         walkNavi?.let { o.put("walkNavi", it) }
+        if (groupRemainDist >= 0) o.put("groupRemainDist", groupRemainDist)
+        if (groupRemainTime >= 0) o.put("groupRemainTime", groupRemainTime)
         if (fits) {
             plan!!.optString("allLength").trim().let { if (it.isNotEmpty()) o.put("totalDistance", it) }
             plan.optString("expensetime").trim().toDoubleOrNull()?.let { o.put("totalDuration", it) }
@@ -228,6 +236,19 @@ internal object AmapTransitEntity {
                 .put("isTransferStation", false))
         }
         val text = hexColor(seg.optString("line_name_color"))
+        val alts = JSONArray()
+        val rawAlts = seg.optJSONArray("alterlist")
+        for (i in 0 until (rawAlts?.length() ?: 0)) {
+            val a = rawAlts!!.optJSONObject(i) ?: continue
+            val altName = a.optString("bus_key_name").trim().ifEmpty { a.optString("busname").trim() }
+            if (altName.isEmpty()) continue
+            alts.put(JSONObject()
+                .put("busId", a.optString("busid").trim())
+                .put("lineName", altName)
+                .put("lineDirection", a.optString("directionName").trim())
+                .put("busWaitTime", a.optString("busWaitTime").trim())
+                .put("intervalDesc", a.optString("interval_desc").trim()))
+        }
         return JSONObject()
             .put("transportType", type)
             .put("lineName", seg.optString("bus_key_name").trim().ifEmpty { capsule.optString("text").trim() })
@@ -246,6 +267,7 @@ internal object AmapTransitEntity {
             .put("on_station", on)
             .put("off_station", off)
             .put("via_st_list", via)
+            .apply { if (alts.length() > 0) put("alternatives", alts) }
     }
 
     /** A ride with nothing but its capsule: the line's name, kind and colour. */
@@ -346,6 +368,7 @@ internal object AmapTransitEntity {
             .put("name", name)
             .put("shield", p!!.optString("shield").trim())
             .put("status", p.optInt("status", -1))
+            .put("statusDesc", p.optString("status_desc").trim())
             .put("coord", coord(p.optJSONObject("coord"))))
         return out
     }
@@ -418,8 +441,13 @@ internal object AmapTransitEntity {
     private fun isCount(t: String): Boolean =
         t.isNotEmpty() && t.length <= 12 && (t.all { it.isDigit() } || (t.contains('站') && t.any { it.isDigit() }))
 
-    private fun isExit(t: String): Boolean =
-        t.length > 2 && (t.startsWith("(") || t.startsWith("（")) && (t.endsWith(")") || t.endsWith("）"))
+    private fun isExit(t: String): Boolean {
+        if (t.length <= 2) return false
+        val wrapped = (t.startsWith("(") && t.endsWith(")")) || (t.startsWith("（") && t.endsWith("）"))
+        if (!wrapped) return false
+        val inner = t.substring(1, t.length - 1).trim()
+        return inner.contains('口') && !inner.endsWith("方向")
+    }
 
     private val ACTION = Regex("(进站|出站|下车|换乘|上车)")
 

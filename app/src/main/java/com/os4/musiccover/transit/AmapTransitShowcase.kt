@@ -4,9 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Self-contained synthetic transit showcase driving every Super Island state (bus, loop metro,
- * in-station & out-of-station transfers, off-hours alert, non-numeric lines, exit walk CTA) from
- * the app's「地铁通勤」screen without needing a live navigation or revealing any real user trip.
+ * Self-contained synthetic transit showcase driving every v7 Super Island state (silent walk,
+ * active walk navigation + weak GPS, metro/bus/off-hours/multi-alt waiting, riding + cruise,
+ * near-transfer, near-exit + port warning, out-of-station & in-station transfer, exit walk,
+ * final arrival, and off-route alert) from the app's「地铁通勤」screen without needing live
+ * navigation or revealing any real user trip.
  */
 internal object AmapTransitShowcase {
 
@@ -15,36 +17,52 @@ internal object AmapTransitShowcase {
     val steps: List<Step> by lazy { buildSteps() }
 
     private fun buildSteps(): List<Step> = listOf(
-        Step("公交转地铁 · 步行去公交站", "", busToSubway(cur = 0, status = "", legPercent = 0.0)),
-        Step("公交转地铁 · 公交候车(无实时)", "2", busToSubway(cur = 1, status = "2", remain = 6,
-            remainMsg = "42分钟·09:42到达")),
-        Step("公交转地铁 · 公交乘车中", "3", busToSubway(cur = 1, status = "3", remain = 5,
-            legPercent = 0.25, remainMsg = "34分钟·09:42到达")),
-        Step("公交转地铁 · 即将换乘(异名站)", "3", busToSubway(cur = 1, status = "3", remain = 1,
-            legPercent = 0.85, remainMsg = "20分钟·09:42到达")),
-        Step("公交转地铁 · 站外换乘步行", "6", busToSubway(cur = 1, status = "6", remain = 0,
-            legPercent = 1.0, remainMsg = "18分钟·09:42到达")),
-        Step("公交转地铁 · 换乘后乘地铁", "3", busToSubway(cur = 3, status = "3", remain = 4,
-            legPercent = 0.28, remainMsg = "12分钟·09:42到达")),
-        Step("公交转地铁 · 即将下车(右侧开门)", "4", busToSubway(cur = 3, status = "4", remain = 1,
-            legPercent = 0.85, remainMsg = "3分钟·09:42到达")),
-        Step("公交转地铁 · 到达终点站", "7", busToSubway(cur = 3, status = "7", remain = 0,
-            legPercent = 1.0)),
-
-        Step("环线地铁 · 步行进站", "", loopMetro(cur = 0, status = "", legPercent = 0.0)),
-        Step("环线地铁 · 进站候车(站台门)", "2", loopMetro(cur = 1, status = "2", remain = 5,
+        Step("01 出门步行（静默）", "", silentWalk()),
+        Step("03 候车 · 单线路地铁", "2", loopMetro(cur = 1, status = "2", remain = 5,
             remainMsg = "28分钟·14:28到达")),
-        Step("环线地铁 · 乘车中(黄蓝轨道)", "3", loopMetro(cur = 1, status = "3", remain = 4,
-            legPercent = 0.30, remainMsg = "22分钟·14:28到达")),
-        Step("环线地铁 · 站内换乘", "6", loopMetro(cur = 1, status = "6", remain = 0,
-            legPercent = 1.0, remainMsg = "15分钟·14:28到达")),
-        Step("环线地铁 · 到站出站(步行导航)", "7", loopMetro(cur = 2, status = "7", remain = 0,
+        Step("04a 候车 · 单线路公交", "2", busToSubway(cur = 1, status = "2", remain = 6,
+            remainMsg = "42分钟·09:42到达")),
+        Step("04b 候车 · 停运告警", "2", offHoursMetro()),
+        Step("05 候车 · 多备选公交", "2", multiAltBus()),
+        Step("06 乘车中 · 站间推进", "3", busToSubway(cur = 1, status = "3", remain = 5,
+            legPercent = 0.25, remainMsg = "34分钟·09:42到达")),
+        Step("07 即将换乘（剩1站）", "3", busToSubway(cur = 1, status = "3", remain = 1,
+            legPercent = 0.85, remainMsg = "20分钟·09:42到达")),
+        Step("08 即将下车（剩1站）", "4", busToSubway(cur = 3, status = "4", remain = 1,
+            legPercent = 0.88, remainMsg = "3分钟·09:42到达", includeClosedPort = true)),
+        Step("09a 换乘中（站外步行）", "6", busToSubway(cur = 1, status = "6", remain = 0,
+            legPercent = 1.0, remainMsg = "18分钟·09:42到达")),
+        Step("09b 换乘中（站内通道）", "6", loopMetro(cur = 1, status = "6", remain = 0,
+            legPercent = 1.0, remainMsg = "15分钟·14:28到达", groupRemainDist = 101, groupRemainTime = 180)),
+        Step("10 到站出站（末段步行）", "7", loopMetro(cur = 2, status = "7", remain = 0,
             legPercent = 1.0)),
-
-        Step("地铁 · 非运营停运候车", "2", offHoursMetro()),
-        Step("纯公交 · 步行进站(实时车距)", "", liveBusWalk()),
-        Step("纯文字线 · 城际换乘APM", "3", textLinesRiding()),
+        Step("11a 到达终点", AmapTransitCard.ARRIVE_FINAL_DESTINATION, finalDestination()),
     )
+
+    private fun silentWalk(): String {
+        val rt = rtItem("3分钟", "2站", "11号线内环", "西湖公园")
+        val line11 = leg(
+            type = AmapTransitCard.SUBWAY,
+            line = "11号线内环",
+            dir = "西湖公园",
+            bg = "#F9BE58",
+            on = "青松站",
+            via = listOf("翠竹", "东湖", "明月", "清风"),
+            off = "中心广场",
+            remain = 5,
+            current = false,
+            inport = "A口",
+            realtime = listOf(rt),
+        )
+        return trip(
+            status = "",
+            origin = "青松站",
+            dest = "市图书馆",
+            groupRemainDist = 420,
+            groupRemainTime = 360,
+            legs = listOf(walkLeg(420, 360, current = true), line11),
+        )
+    }
 
     private fun busToSubway(
         cur: Int,
@@ -52,6 +70,7 @@ internal object AmapTransitShowcase {
         remain: Int = 6,
         legPercent: Double = -1.0,
         remainMsg: String = "",
+        includeClosedPort: Boolean = false,
     ): String {
         val bus = leg(
             type = AmapTransitCard.BUS,
@@ -67,6 +86,9 @@ internal object AmapTransitShowcase {
             interval = "首站发车约20分钟/趟",
             offTransfer = true,
         )
+        val extraPorts = if (includeClosedPort) {
+            listOf(JSONObject().put("name", "B口").put("status", 1).put("statusDesc", "B口电梯维护中"))
+        } else emptyList()
         val subway = leg(
             type = AmapTransitCard.SUBWAY,
             line = "2号线",
@@ -78,15 +100,18 @@ internal object AmapTransitShowcase {
             remain = if (cur == 3) remain else 5,
             current = cur == 3,
             inport = "C2口",
+            outport = "D1口",
             openDir = "右侧开门",
             transferType = "0",
             transferWalkLen = "65",
             transferWalkDur = "81",
+            extraPorts = extraPorts,
         )
         return trip(
             status = status,
             origin = "人民公园",
             dest = "高铁南站",
+            exit = if (cur == 3) "D1口" else "",
             remainMsg = remainMsg,
             endLen = "0",
             endDur = "0",
@@ -106,6 +131,8 @@ internal object AmapTransitShowcase {
         remain: Int = 5,
         legPercent: Double = -1.0,
         remainMsg: String = "",
+        groupRemainDist: Int = -1,
+        groupRemainTime: Int = -1,
     ): String {
         val rt = rtItem("列车预计 3 分钟进站", "", "11号线内环", "西湖公园")
         val line11 = leg(
@@ -118,7 +145,7 @@ internal object AmapTransitShowcase {
             off = "中心广场",
             remain = if (cur == 1) remain else 5,
             current = cur == 1,
-            inport = "C口",
+            inport = "A口",
             carriageTip = "换乘便捷：31站台门",
             realtime = listOf(rt),
             offTransfer = true,
@@ -146,6 +173,8 @@ internal object AmapTransitShowcase {
             remainMsg = remainMsg,
             endLen = "331",
             endDur = "340",
+            groupRemainDist = groupRemainDist,
+            groupRemainTime = groupRemainTime,
             legPercent = legPercent,
             legs = listOf(
                 walkLeg(1200, 1200, current = cur == 0),
@@ -182,62 +211,53 @@ internal object AmapTransitShowcase {
         )
     }
 
-    private fun liveBusWalk(): String {
-        val rt = rtItem("3分钟", "2站", "208路", "和平广场")
+    private fun multiAltBus(): String {
+        val alts = listOf(
+            JSONObject().put("lineName", "886路").put("lineDirection", "花城方向")
+                .put("realtimeMain", "2分钟").put("realtimeOrder", "1站"),
+            JSONObject().put("lineName", "45路").put("lineDirection", "花城方向")
+                .put("realtimeMain", "5分钟").put("realtimeOrder", "3站"),
+        )
         val bus = leg(
             type = AmapTransitCard.BUS,
-            line = "208路",
-            dir = "和平广场",
+            line = "886路",
+            dir = "花城方向",
             bg = "#2E7BFF",
-            on = "文化广场",
-            via = listOf("中山路", "解放碑", "花园街", "世纪广场", "学院路"),
-            off = "和平广场",
-            remain = 6,
-            current = false,
-            realtime = listOf(rt),
+            on = "南门站",
+            via = listOf("中山路", "解放碑", "花园街", "世纪广场"),
+            off = "花城广场",
+            remain = 5,
+            current = true,
+            alternatives = alts,
         )
         return trip(
-            status = "",
-            origin = "文化广场",
-            dest = "市民中心",
-            legs = listOf(walkLeg(280, 240, current = true), bus),
+            status = "2",
+            origin = "南门站",
+            dest = "花城广场",
+            remainMsg = "25分钟·10:15到达",
+            legs = listOf(walkLeg(180, 150, false), bus),
         )
     }
 
-    private fun textLinesRiding(): String {
-        val intercity = leg(
+    private fun finalDestination(): String {
+        val line2 = leg(
             type = AmapTransitCard.SUBWAY,
-            line = "城际线",
-            dir = "新城东",
-            bg = "#C4D600",
-            on = "新城",
-            via = listOf("东站", "博物馆", "北苑"),
-            off = "西环广场",
-            remain = 3,
+            line = "2号线",
+            dir = "市民中心",
+            bg = "#0065B3",
+            on = "中心广场",
+            via = listOf("会展北", "大剧院", "体育馆"),
+            off = "市民中心",
+            remain = 0,
             current = true,
-            offTransfer = true,
-        )
-        val apm = leg(
-            type = AmapTransitCard.SUBWAY,
-            line = "APM线",
-            dir = "北区广场",
-            bg = "#00B5E2",
-            on = "西环广场",
-            via = listOf("市民公园", "金融大道"),
-            off = "文体中心",
-            remain = 3,
-            current = false,
-            transferType = "1",
-            transferWalkLen = "120",
-            transferWalkDur = "180",
+            outport = "D1口",
         )
         return trip(
-            status = "3",
-            origin = "新城",
-            dest = "文体中心",
-            remainMsg = "18分钟·16:10到达",
-            legPercent = 0.30,
-            legs = listOf(intercity, apm),
+            status = AmapTransitCard.ARRIVE_FINAL_DESTINATION,
+            origin = "中心广场",
+            dest = "市图书馆",
+            totalDuration = 2100.0,
+            legs = listOf(line2, walkLeg(331, 340, false)),
         )
     }
 
@@ -249,7 +269,12 @@ internal object AmapTransitShowcase {
         remainMsg: String = "",
         endLen: String = "",
         endDur: String = "",
+        groupRemainDist: Int = -1,
+        groupRemainTime: Int = -1,
         legPercent: Double = -1.0,
+        offRoute: Boolean = false,
+        totalDuration: Double = 0.0,
+        walkNavi: JSONObject? = null,
         legs: List<JSONObject>,
     ): String {
         val arr = JSONArray()
@@ -263,7 +288,12 @@ internal object AmapTransitShowcase {
             .put("remainMessage", remainMsg)
             .put("endFootLength", endLen)
             .put("endFootDuration", endDur)
+            .put("groupRemainDist", groupRemainDist)
+            .put("groupRemainTime", groupRemainTime)
             .put("legPercent", legPercent)
+            .put("offRoute", offRoute)
+            .put("totalDuration", totalDuration)
+            .apply { if (walkNavi != null) put("walkNavi", walkNavi) }
             .put("isPublic", true)
             .put("naviInfo", arr)
             .toString()
@@ -306,6 +336,8 @@ internal object AmapTransitShowcase {
         transferWalkDur: String = "",
         offTransfer: Boolean = false,
         realtime: List<JSONObject> = emptyList(),
+        alternatives: List<JSONObject> = emptyList(),
+        extraPorts: List<JSONObject> = emptyList(),
     ): JSONObject {
         val onObj = JSONObject()
             .put("stationName", on)
@@ -320,9 +352,10 @@ internal object AmapTransitShowcase {
             .put("stationName", off)
             .put("openDirection", openDir)
             .put("isTransferStation", offTransfer)
-        if (outport.isNotEmpty()) {
-            offObj.put("port_list", JSONArray().put(JSONObject().put("name", outport)))
-        }
+        val portArr = JSONArray()
+        if (outport.isNotEmpty()) portArr.put(JSONObject().put("name", outport))
+        extraPorts.forEach { portArr.put(it) }
+        if (portArr.length() > 0) offObj.put("port_list", portArr)
         val viaArr = JSONArray()
         via.forEach { viaArr.put(JSONObject().put("name", it).put("isTransferStation", false)) }
 
@@ -341,6 +374,13 @@ internal object AmapTransitShowcase {
             .put("transferType", transferType)
             .put("transferWalkLength", transferWalkLen)
             .put("transferWalkDuration", transferWalkDur)
+            .apply {
+                if (alternatives.isNotEmpty()) {
+                    val altArr = JSONArray()
+                    alternatives.forEach { altArr.put(it) }
+                    put("alternatives", altArr)
+                }
+            }
             .put("on_station", onObj)
             .put("off_station", offObj)
             .put("via_st_list", viaArr)
