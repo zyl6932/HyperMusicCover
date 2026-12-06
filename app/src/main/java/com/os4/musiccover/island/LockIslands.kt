@@ -614,6 +614,10 @@ internal object LockIslands {
         if (isAppGroup(key)) return
         val opened = sceneOf(key)
         if (opened != null && key != sceneKey) {
+            // An immersive page (navigation, countdown) takes over the lock screen backdrop; when
+            // cover mode stays active alongside the island, leave cover cleanly so lyrics and cover
+            // do not draw over the immersive page.
+            if (Main.coverModeOn() && MiniPlayerRuntime.coverInIsland()) Main.miniPlayerLeaveCover()
             scene?.let { runCatching { ImmersiveHost.close(it) } }
             sceneKey = key
             scene = opened

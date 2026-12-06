@@ -290,6 +290,8 @@
     <string name="mini_status_at_date">原底部状态信息显示在日期后</string>
     <string name="mini_status_at_date_summary">关闭后显示在底部</string>
     <string name="mini_fod_lift">锁屏岛避开屏下短焦指纹</string>
+    <string name="mini_cover_in_island">锁屏岛状态下显示封面与歌词</string>
+    <string name="mini_cover_in_island_summary">保持音乐锁屏岛，双指轻点切换封面与歌词，歌词区域随空间自适应</string>
     <string name="mini_nav_keep_on_summary">显示高德导航或公交页面时</string>
 
     <!-- What the two demonstrations are called, page by page. Only the title: the page under it

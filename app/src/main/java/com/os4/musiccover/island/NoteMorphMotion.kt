@@ -433,7 +433,8 @@ internal class NoteMorphMotion(
     private fun noteMorphListener(key: String) = object : MiniCardMorph.Listener {
         /** The music out of a scene lands once the cover has let go of the lock screen. */
         override fun canSettle(morph: MiniCardMorph, toNative: Boolean) =
-            key != MUSIC_ISLAND || toNative || !rowState.morphScene || !Main.coverSceneActive()
+            key != MUSIC_ISLAND || toNative || !rowState.morphScene ||
+                !Main.coverSceneActive() || MiniPlayerRuntime.coverInIsland()
 
         override fun artBridged() = key == MUSIC_ISLAND && rowState.artBridged
 

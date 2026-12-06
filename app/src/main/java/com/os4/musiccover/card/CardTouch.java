@@ -231,7 +231,7 @@ public final class CardTouch {
                         && !MiniPlayerRuntime.islandsTakeRows();
                 MiniPlayerRuntime.noteTouch("card swipe fired cover=" + Main.sCoverMode
                         + " shared=" + sCardSwipeShared);
-                if (Main.sCoverMode) {
+                if (Main.sCoverMode && !MiniPlayerRuntime.coverInIsland()) {
                     // Out of the cover or the lyrics, landing on the pill: the scene exit
                     // shrinks the card into it.
                     MiniPlayerRuntime.preferMini();
