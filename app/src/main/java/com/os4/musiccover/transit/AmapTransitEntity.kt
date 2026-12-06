@@ -382,8 +382,13 @@ internal object AmapTransitEntity {
     private fun isCount(t: String): Boolean =
         t.isNotEmpty() && t.length <= 12 && (t.all { it.isDigit() } || (t.contains('站') && t.any { it.isDigit() }))
 
-    private fun isExit(t: String): Boolean =
-        t.length > 2 && (t.startsWith("(") || t.startsWith("（")) && (t.endsWith(")") || t.endsWith("）"))
+    private fun isExit(t: String): Boolean {
+        if (t.length <= 2) return false
+        val wrapped = (t.startsWith("(") && t.endsWith(")")) || (t.startsWith("（") && t.endsWith("）"))
+        if (!wrapped) return false
+        val inner = t.substring(1, t.length - 1).trim()
+        return inner.contains('口') && !inner.endsWith("方向")
+    }
 
     private val ACTION = Regex("(进站|出站|下车|换乘|上车)")
 

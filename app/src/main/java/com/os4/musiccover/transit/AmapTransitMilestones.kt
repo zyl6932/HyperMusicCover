@@ -118,7 +118,10 @@ internal class AmapTransitMilestones {
      * The ride's milestone. [last] is whether it is the trip's last leg and [over] whether 高德
      * says that leg is done; [named] whether the stops between its ends have names (a plan).
      */
-    fun rideStatus(remain: Int, last: Boolean, over: Boolean, named: Boolean, now: Long): Step {
+    fun rideStatus(remain: Int, last: Boolean, over: Boolean, named: Boolean, now: Long, tipType: Int = -1): Step {
+        // For 1-stop legs `remain` never drops before arrival, so cruise/approaching tipType
+        // confirms departure out of WAITING.
+        if (!departed && (tipType == 16 || tipType == 8)) departed = true
         val s = when {
             last && (remain <= 0 || over) -> AmapTransitCard.ARRIVE_LINE_DESTINATION
             !departed -> AmapTransitCard.WAITING
@@ -142,5 +145,47 @@ internal class AmapTransitMilestones {
         const val DWELL_MS = 30_000L
         /** GaoDePtRideCodeDeferBindManager.s: the walk after a subway is held back this long. */
         const val SUBWAY_EXIT_MS = 300_000L
+
+        /**
+         * Resolves remaining stops for the current leg from 高德's four signals without running a
+         * stop ahead on subways (where `location.remainStations` can report 1 while the card's
+         * own sentence still says 「2站后」) or letting a stale count leak right after boarding.
+         */
+        fun resolveRemain(
+            bus: Boolean,
+            total: Int,
+            cardCount: Int,
+            liveCount: Int,
+            said: Int,
+            named: Int,
+            pct: Double,
+            believed: Boolean,
+            alreadyCounted: Boolean,
+        ): Int {
+            val validSaid = if (said > 0 && (total <= 0 || said <= total)) said else -1
+            val validNamed = if (named > 0 && (total <= 0 || named <= total)) named else -1
+            val counted = if (believed) {
+                val ordered = if (bus) {
+                    listOf(liveCount, validSaid, validNamed, cardCount)
+                } else {
+                    // Subway: prefer 高德's displayed sentence (「2站后」), then live stop count
+                    // and matched stop name, before `location.remainStations` which can run 1 ahead.
+                    listOf(validSaid, liveCount, validNamed, cardCount)
+                }
+                var picked = ordered.firstOrNull { it >= 0 }
+                // Even on bus, don't drop to 1 when the card's own sentence explicitly says 2+ stops.
+                if (picked == 1 && validSaid >= 2) picked = validSaid
+                picked
+            } else {
+                total
+            }
+            var remain = counted ?: if (alreadyCounted || total <= 0) 0 else total
+            val atStartByName = validNamed >= total && total >= 3
+            val atStartByPct = total >= 3 && pct in 0.0..0.30
+            if (remain <= 1 && (atStartByName || atStartByPct)) {
+                remain = if (validNamed > 1) validNamed else total
+            }
+            return remain
+        }
     }
 }
