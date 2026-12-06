@@ -153,18 +153,30 @@ internal object AmapTransitIsland {
     @Volatile private var lastKey: String? = null
     @Volatile private var lastError: String? = null
     @Volatile private var held = 0
-    /** Whether the island up is the walking navigation's card: 高德's own walking island waits. */
-    @Volatile private var naviShown = false
-    @Volatile private var heldWalk = 0
     /** 高德's last turn picture, from its own walking island. */
     @Volatile private var turn: Icon? = null
     /** 高德 was brought up by the walk button and has not shown a page since. */
     @Volatile private var walkAsked = false
 
     /**
+     * Yields our custom 1239 island whenever Amap's native active walking-navigation Super Island
+     * (`1236`) is active or the current card is active walk navigation, avoiding dual-island conflict.
+     */
+    internal fun shouldYieldToNativeWalk(
+        cardKind: String,
+        walkIslandUp: Boolean,
+        simulating: Boolean = false,
+    ): Boolean {
+        if (simulating) return false
+        if (cardKind == AmapTransitCard.Card.KIND_WALK_NAVI) return true
+        return walkIslandUp && (cardKind == AmapTransitCard.Card.KIND_WALK ||
+            cardKind == AmapTransitCard.Card.KIND_TRANSFER ||
+            cardKind == AmapTransitCard.Card.KIND_ARRIVAL)
+    }
+
+    /**
      * 高德's own notifications: its 1237 is not posted while the trip's card is up, and its walking
-     * island (1236) is watched - and held back while the trip's card is the walking navigation's
-     * own: ColorOS shows one card for the walk, its own, and that card takes 1236's turn picture.
+     * island (1236) is watched so our 1239 card can yield cleanly during active walk navigation.
      */
     fun handle() {
         try {
@@ -174,10 +186,6 @@ internal object AmapTransitIsland {
                 if (id == AMAP_WALK_ID) {
                     AmapTransitShare.walkIsland(true)
                     (a.firstOrNull { it is Notification } as Notification?)?.let { keepTurn(it) }
-                    if (posted && naviShown) {
-                        if (heldWalk++ == 0) Xp.log(TAG + "holding back 高德's own $AMAP_WALK_ID")
-                        return@hookAll null
-                    }
                 }
                 if (!posted || id != AMAP_UA_ID) return@hookAll chain.proceed()
                 if (held++ == 0) Xp.log(TAG + "holding back 高德's own $AMAP_UA_ID")
@@ -236,17 +244,11 @@ internal object AmapTransitIsland {
                 cancel(ctx)
                 return ""
             }
-            if (card.kind == AmapTransitCard.Card.KIND_WALK && AmapTransitShare.walkIslandUp()) {
+            if (shouldYieldToNativeWalk(card.kind, AmapTransitShare.walkIslandUp(), AmapTransitShare.isSimulating())) {
                 cancel(ctx)
-                return card.kind + " (高德's own)"
+                return card.kind + " (高德原生步行岛)"
             }
-            val navi = card.kind == AmapTransitCard.Card.KIND_WALK_NAVI
             post(ctx, trip, card)
-            if (navi && !naviShown) {
-                // 高德's own walking island is this card now: what it has up goes.
-                ctx.getSystemService(NotificationManager::class.java)?.cancel(AMAP_WALK_ID)
-            }
-            naviShown = navi
             lastError = null
             card.kind
         } catch (t: Throwable) {
@@ -259,7 +261,6 @@ internal object AmapTransitIsland {
     private fun cancel(ctx: Context) {
         if (!posted) return
         posted = false
-        naviShown = false
         lastStatus = null
         lastKey = null
         ctx.getSystemService(NotificationManager::class.java)?.cancel(ID)
@@ -269,8 +270,6 @@ internal object AmapTransitIsland {
     fun describe(): String {
         val sb = StringBuilder("island: posted=").append(posted)
         if (held > 0) sb.append(" held1237=").append(held)
-        if (heldWalk > 0) sb.append(" held1236=").append(heldWalk)
-        if (naviShown) sb.append(" walkNavi")
         lastError?.let { sb.append(" error=").append(it) }
         return sb.toString()
     }
