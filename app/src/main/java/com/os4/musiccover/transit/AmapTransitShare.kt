@@ -84,8 +84,8 @@ internal object AmapTransitShare {
     /** An unchanged state is told SystemUI again this often (a restarted SystemUI asks anyway). */
     private const val KEEPALIVE_MS = 60_000L
 
-    /** 高德's own walking island, posted every second while its walking navigation runs. */
-    private const val WALK_ISLAND_STALE_MS = 5_000L
+    /** Grace window right after notify(1236) before querying NotificationManager.activeNotifications. */
+    private const val WALK_ISLAND_GRACE_MS = 2_000L
 
     private val worker: Handler = Handler(Gen.handlerThread("mc-transit").looper)
 
@@ -117,7 +117,9 @@ internal object AmapTransitShare {
     /** The end card waits on a subway's way out too (GaoDePtFinalDestCardManager's waitRideCode). */
     private var finalOnExit = false
 
+    @Volatile private var walkIslandPosted = false
     @Volatile private var walkIslandAt = 0L
+    private var lastWalkIslandUp = false
     /** 高德's walking navigation of the current walk, its last frame, and when that came. */
     private var walkMsg: JSONObject? = null
     private var walkMsgAt = 0L
@@ -196,15 +198,47 @@ internal object AmapTransitShare {
         }
     }
 
-    /** 高德's own walking island (1236) was posted, or taken down. */
-    fun walkIsland(posted: Boolean) {
-        val was = walkIslandUp()
-        walkIslandAt = if (posted) SystemClock.uptimeMillis() else 0L
-        if (was != walkIslandUp()) worker.post { update() }
+    /** Resolves whether Amap's native walking island (1236) is active, combining grace window and live NotificationManager state. */
+    internal fun resolveWalkIslandUp(
+        simulating: Boolean,
+        posted: Boolean,
+        sincePostedMs: Long,
+        systemActive: Boolean?,
+        graceMs: Long = WALK_ISLAND_GRACE_MS,
+    ): Boolean {
+        if (simulating) return false
+        if (posted && sincePostedMs in 0 until graceMs) return true
+        return systemActive ?: posted
     }
 
-    fun walkIslandUp(): Boolean =
-        !simulating && walkIslandAt != 0L && SystemClock.uptimeMillis() - walkIslandAt < WALK_ISLAND_STALE_MS
+    /** Avoids skipping identical transit entities when native walk-island yield state changed. */
+    internal fun shouldSkipTell(
+        entity: String?,
+        lastSent: String?,
+        now: Long,
+        lastSentAt: Long,
+        walkIslandUp: Boolean,
+        lastWalkIslandUp: Boolean,
+        keepaliveMs: Long = KEEPALIVE_MS,
+    ): Boolean = entity != null &&
+        entity == lastSent &&
+        walkIslandUp == lastWalkIslandUp &&
+        now - lastSentAt < keepaliveMs
+
+    /** 高德's own walking island (1236) was posted, or taken down. */
+    fun walkIsland(posted: Boolean) {
+        val wasPosted = walkIslandPosted
+        val wasUp = walkIslandUp()
+        walkIslandPosted = posted
+        walkIslandAt = if (posted) SystemClock.uptimeMillis() else 0L
+        if (wasPosted != posted || wasUp != walkIslandUp()) worker.post { update() }
+    }
+
+    fun walkIslandUp(): Boolean {
+        val sincePosted = if (walkIslandAt != 0L) SystemClock.uptimeMillis() - walkIslandAt else -1L
+        val systemActive = AmapTransitIsland.isNativeWalkNotificationActive(AmapImmerse.context())
+        return resolveWalkIslandUp(simulating, walkIslandPosted, sincePosted, systemActive)
+    }
 
     fun isSimulating(): Boolean = simulating
 
@@ -388,6 +422,7 @@ internal object AmapTransitShare {
         finalAt = 0L
         finalOnExit = false
         walkMsg = null
+        lastWalkIslandUp = false
         nearLeg = -1
         lastHeard = ""
         countLeg = -1
@@ -727,9 +762,11 @@ internal object AmapTransitShare {
     /** Passes the entity on; the same one again only once KEEPALIVE_MS has gone. */
     private fun tell(entity: String?, status: String) {
         val now = SystemClock.uptimeMillis()
-        if (entity != null && entity == lastSent && now - lastSentAt < KEEPALIVE_MS) return
+        val walkUp = walkIslandUp()
+        if (shouldSkipTell(entity, lastSent, now, lastSentAt, walkUp, lastWalkIslandUp)) return
         lastSent = entity
         lastSentAt = now
+        lastWalkIslandUp = walkUp
         if (status != lastStatus) Xp.log(TAG + "status " + lastStatus.ifEmpty { "-" } + " -> " +
             status.ifEmpty { if (entity == null) "end" else "walk" })
         lastStatus = status
