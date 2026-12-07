@@ -37,6 +37,9 @@ apple.lyrics.set_metadata
 assist.metro.app_create
 assist.metro.resolver_call
 assist.metro.router_create
+ncm.art.app_create
+ncm.art.cover_url
+ncm.art.set_metadata
 plugin.glass.blur_compat
 plugin.glass.default_get.*
 plugin.glass.default_theme_controller

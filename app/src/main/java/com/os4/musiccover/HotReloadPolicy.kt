@@ -48,6 +48,8 @@ object HotReloadPolicy {
     @JvmField
     val SUPPORTED: Set<String> = setOf(
         "com.apple.android.music",
+        "com.netease.cloudmusic",
+        "com.netease.cloudmusic:play",
         "com.xiaomi.subscreencenter",
         "com.autonavi.minimap",
         "com.autonavi.minimap:locationservice",

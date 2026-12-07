@@ -24,6 +24,10 @@ import android.view.View;
 public final class AlbumArt {
     private AlbumArt() {}
 
+    static boolean isLarger(int newW, int newH, int curW, int curH) {
+        return Math.max(newW, newH) > Math.max(curW, curH);
+    }
+
     public static Bitmap albumArt(Context ctx) {
         return albumArt(ctx, true);
     }
@@ -70,6 +74,20 @@ public final class AlbumArt {
                 }
                 if (b != null) {
                     if (sessionBits != null) sessionBits[0] = 1;
+                    final String uri = upgradeUri(md);
+                    if (uri != null) {
+                        Bitmap got = ArtUri.peek(uri);
+                        if (got != null && isLarger(got.getWidth(), got.getHeight(),
+                                b.getWidth(), b.getHeight())) {
+                            Xp.log(Main.TAG + "album art from " + c.getPackageName()
+                                    + "'s artwork URI " + got.getWidth() + "x" + got.getHeight()
+                                    + " \"" + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
+                            return got;
+                        }
+                        if (got == null && ArtUri.readable(uri) != null) {
+                            ArtUri.warm(uri, () -> CoverPush.onArtUriReady(uri));
+                        }
+                    }
                     Xp.log(Main.TAG + "album art from " + c.getPackageName()
                             + " " + b.getWidth() + "x" + b.getHeight() + " \""
                             + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
@@ -113,6 +131,13 @@ public final class AlbumArt {
     static String artworkUri(MediaMetadata md) {
         String u = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
         if (u == null || u.isEmpty()) u = md.getString(MediaMetadata.METADATA_KEY_ART_URI);
+        if (u == null || u.isEmpty()) u = upgradeUri(md);
+        return u == null || u.isEmpty() ? null : u;
+    }
+
+    @android.annotation.SuppressLint("WrongConstant")
+    static String upgradeUri(MediaMetadata md) {
+        String u = md.getString(NetEaseArt.KEY_ART_URI);
         return u == null || u.isEmpty() ? null : u;
     }
 

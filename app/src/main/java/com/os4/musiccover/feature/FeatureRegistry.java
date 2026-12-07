@@ -3,6 +3,7 @@ package com.os4.musiccover.feature;
 import com.os4.musiccover.HyperChanger;
 import com.os4.musiccover.Main;
 import com.os4.musiccover.WallpaperProbe;
+import com.os4.musiccover.cover.NetEaseArt;
 import com.os4.musiccover.lyrics.AppleLyrics;
 import com.os4.musiccover.pickup.RearScreen;
 import com.os4.musiccover.transit.AmapImmerse;
@@ -109,6 +110,11 @@ public final class FeatureRegistry {
                     packages(AppleLyrics.PKG),
                     processes("com.apple.android.music"),
                     Feature.of("feature:apple_lyrics", false, c -> AppleLyrics.handle(c.host))),
+            // 网易云音乐: publishes its original cover URL on MediaSession metadata.
+            single("网易云音乐",
+                    packages(NetEaseArt.PKG),
+                    processes("com.netease.cloudmusic", "com.netease.cloudmusic:play"),
+                    Feature.of("feature:netease_art", false, c -> NetEaseArt.handle(c.host))),
             // 高德, for the navigation map on the lock screen: only watching whether its page is
             // ready to draw one. See AmapImmerse and AmapNavScene.
             // A literal, not AmapImmerse.PKG: that is not a compile-time constant, and reading it

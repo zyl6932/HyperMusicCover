@@ -1,14 +1,23 @@
 package com.os4.musiccover.cover;
 import com.os4.musiccover.Http;
+import com.os4.musiccover.Main;
 import com.os4.musiccover.Xp;
 import com.os4.musiccover.Gen;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Process;
 import android.os.SystemClock;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
 
 /**
  * The picture behind a session's artwork URI - the art a player publishes instead of, or before,
@@ -40,6 +49,9 @@ public final class ArtUri {
     }
 
     private static final String TAG = "[MCArt] ";
+    private static final String DISK_DIR = "arturi";
+    private static final long DISK_BYTES = 128L * 1024 * 1024;
+    private static final Object DISK_LOCK = new Object();
 
     /**
      * The widest side a cover is ever needed at. The compose scales to the screen (1220 here) and
@@ -73,6 +85,10 @@ public final class ArtUri {
 
     /** URLs a read is in flight for. Cleared when it lands or fails, so nothing is asked twice. */
     private static final java.util.HashSet<String> INFLIGHT = new java.util.HashSet<>();
+
+    /** Optional callbacks run on the worker once an in-flight read succeeds. */
+    private static final java.util.HashMap<String, java.util.ArrayList<Runnable>> WAITERS =
+            new java.util.HashMap<>();
 
     /** URLs that came back with nothing usable: not asked for again, and not waited for. */
     private static final java.util.LinkedHashSet<String> DEAD = new java.util.LinkedHashSet<>();
@@ -114,29 +130,47 @@ public final class ArtUri {
     static Bitmap fetch(String uri) {
         String url = readable(uri);
         if (url == null) return null;
-        String plain = httpsOnly(uri);
         long t0 = SystemClock.uptimeMillis();
-        Bitmap b = decode(Http.request(url, "MCArt", null));
+        File disk = diskFile(url);
+        byte[] cached = readDisk(disk);
+        if (cached != null) {
+            Bitmap b = decode(cached);
+            if (b != null) {
+                disk.setLastModified(System.currentTimeMillis());
+                Xp.log(TAG + b.getWidth() + "x" + b.getHeight() + " in "
+                        + (SystemClock.uptimeMillis() - t0) + "ms (disk) from " + url);
+                return b;
+            }
+            synchronized (DISK_LOCK) {
+                disk.delete();
+            }
+        }
+        String plain = httpsOnly(uri);
+        Http.Raw reply = Http.request(url, "MCArt", null);
+        byte[] body = reply == null ? null : reply.body;
+        Bitmap b = decode(body);
         if (b == null && !url.equals(plain)) {
             // Only the size this added was a guess about somebody else's server, and a path that
             // does not take it answers 404 rather than the picture. Asking again without it is
             // worth one request; asking again over the scheme is not, because that one the
             // platform refuses before it leaves the phone.
-            b = decode(Http.request(plain, "MCArt", null));
+            reply = Http.request(plain, "MCArt", null);
+            body = reply == null ? null : reply.body;
+            b = decode(body);
         }
         if (b == null) {
             Xp.log(TAG + "nothing readable at " + uri);
             return null;
         }
+        writeDisk(disk, body);
         Xp.log(TAG + b.getWidth() + "x" + b.getHeight() + " in "
                 + (SystemClock.uptimeMillis() - t0) + "ms from " + url);
         return b;
     }
 
     /** Decodes no larger than MAX on the long side: the full 1.6MB original is 16MB of pixels. */
-    private static Bitmap decode(Http.Raw reply) {
-        if (reply == null || reply.body == null || reply.body.length == 0) return null;
-        byte[] jpg = reply.body;
+    private static Bitmap decode(byte[] jpg) {
+        if (jpg == null || jpg.length == 0) return null;
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
@@ -151,6 +185,81 @@ public final class ArtUri {
         } catch (Throwable t) {
             Xp.log(TAG + "could not decode " + jpg.length + " bytes: " + t);
             return null;
+        }
+    }
+
+    private static File diskFile(String url) {
+        Context ctx = Main.sAppCtx;
+        if (ctx == null) return null;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(url.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2 + 4);
+            for (byte b : digest) {
+                hex.append(Character.forDigit((b >>> 4) & 0xf, 16));
+                hex.append(Character.forDigit(b & 0xf, 16));
+            }
+            hex.append(".img");
+            return new File(new File(ctx.getCacheDir(), DISK_DIR), hex.toString());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static byte[] readDisk(File f) {
+        if (f == null) return null;
+        synchronized (DISK_LOCK) {
+            if (!f.isFile()) return null;
+            long len = f.length();
+            if (len <= 0 || len > 16L * 1024 * 1024) return null;
+            byte[] buf = new byte[(int) len];
+            try (FileInputStream in = new FileInputStream(f)) {
+                int off = 0;
+                while (off < buf.length) {
+                    int n = in.read(buf, off, buf.length - off);
+                    if (n < 0) return null;
+                    off += n;
+                }
+                return buf;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+    }
+
+    private static void writeDisk(File f, byte[] body) {
+        if (f == null || body == null || body.length == 0) return;
+        File dir = f.getParentFile();
+        if (dir == null) return;
+        synchronized (DISK_LOCK) {
+            if (!dir.isDirectory() && !dir.mkdirs()) return;
+            File tmp = new File(dir, f.getName() + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(body);
+            } catch (Throwable ignored) {
+                tmp.delete();
+                return;
+            }
+            if (!tmp.renameTo(f)) {
+                tmp.delete();
+                return;
+            }
+            trimDisk(dir, f);
+        }
+    }
+
+    private static void trimDisk(File dir, File keep) {
+        File[] files = dir.listFiles((d, n) -> n.endsWith(".img"));
+        if (files == null) return;
+        long total = 0;
+        for (File f : files) total += f.length();
+        if (total <= DISK_BYTES) return;
+        Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (File f : files) {
+            if (total <= DISK_BYTES) break;
+            if (f.equals(keep)) continue;
+            total -= f.length();
+            f.delete();
         }
     }
 
@@ -182,11 +291,33 @@ public final class ArtUri {
      * nothing at all for a URL that has arrived, is being read, or has already failed.
      */
     static void warm(final String uri) {
+        warm(uri, null);
+    }
+
+    /** Same as warm(uri), notifying onReady on the worker once the image is cached. */
+    static void warm(final String uri, final Runnable onReady) {
         final String url = readable(uri);
         if (url == null) return;
-        if (peek(uri) != null) return;
+        if (peek(uri) != null) {
+            if (onReady != null) work().post(onReady);
+            return;
+        }
         long now = SystemClock.uptimeMillis();
         synchronized (CACHE) {
+            Bitmap cached = CACHE.get(url);
+            if (cached != null && !cached.isRecycled()) {
+                if (onReady != null) work().post(onReady);
+                return;
+            }
+            if (DEAD.contains(url)) return;
+            if (onReady != null) {
+                java.util.ArrayList<Runnable> list = WAITERS.get(url);
+                if (list == null) {
+                    list = new java.util.ArrayList<>(2);
+                    WAITERS.put(url, list);
+                }
+                if (list.size() < 4) list.add(onReady);
+            }
             if (INFLIGHT.contains(url)) return;
             INFLIGHT.add(url);
             ASKED.put(url, now);
@@ -196,14 +327,25 @@ public final class ArtUri {
             @Override
             public void run() {
                 final Bitmap b = fetch(uri);
+                java.util.ArrayList<Runnable> waiters;
                 synchronized (CACHE) {
                     INFLIGHT.remove(url);
+                    waiters = WAITERS.remove(url);
                     if (b != null) {
                         DEAD.remove(url);
                         CACHE.put(url, b);
                     } else {
                         DEAD.add(url);
                         trim(DEAD);
+                    }
+                }
+                if (b != null && waiters != null) {
+                    for (int i = 0; i < waiters.size(); i++) {
+                        try {
+                            waiters.get(i).run();
+                        } catch (Throwable t) {
+                            Xp.w(TAG + "art ready callback failed: " + t);
+                        }
                     }
                 }
             }
