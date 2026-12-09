@@ -12,6 +12,7 @@ import com.os4.musiccover.clock.ClockViews;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverPalette;
 import com.os4.musiccover.cover.CoverPush;
+import com.os4.musiccover.cover.surface.CoverSurface;
 import com.os4.musiccover.cover.MotionCover;
 import com.os4.musiccover.cover.PaletteThrottle;
 import com.os4.musiccover.feature.FeatureHost;
@@ -531,6 +532,19 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
                     + " | bgNow " + Diagnostics.layerState(CoverPush.videoSurfaceView("keyguard_background_layer"))
                     + " | deducted " + Diagnostics.layerState(dd)
                     + " | oem " + Main.depthFlags());
+        } else if ("cvprobe".equals(op)) {
+            // Phase 0 of the surface route: a full-screen SurfaceView under the lock screen's
+            // views, either a dim sheet (does the glass darken with it?) or a test picture
+            // (visible? sampled? does the doze/zoom move it?). See CoverSurfaceView.
+            String mode = i.getStringExtra("mode");
+            CoverSurface.probe(i.getBooleanExtra("on", true), mode);
+            setResultData("cvprobe mode=" + (mode == null ? "current" : mode));
+        } else if ("csurface".equals(op)) {
+            // The surface renderer's debug door: its state, its test mark, and a session-only
+            // flip. The persisted switch is the `coversurface` setting op.
+            if (i.hasExtra("on")) CoverSurface.setEnabled(i.getBooleanExtra("on", true));
+            if (i.hasExtra("mark")) CoverSurface.setMark(i.getBooleanExtra("mark", true));
+            setResultData(CoverSurface.describe());
         } else if ("layer".equals(op)) {
             // One of MIUI's three wallpaper layers set to a visibility, once, so the
             // screen says which one is drawing what. which = fg | bg | deducted.

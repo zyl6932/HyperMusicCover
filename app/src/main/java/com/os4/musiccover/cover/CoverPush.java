@@ -6,6 +6,7 @@ import com.os4.musiccover.Xp;
 import com.os4.musiccover.card.MediaCard;
 import com.os4.musiccover.clock.AodColour;
 import com.os4.musiccover.Gen;
+import com.os4.musiccover.cover.surface.CoverSurface;
 
 import com.os4.musiccover.lyrics.LockLyrics;
 import com.os4.musiccover.immersive.ImmersiveHost;
@@ -93,6 +94,29 @@ public final class CoverPush {
         // goes with it. The track key stays: it is what tells the next track change from this one.
         boolean keep = on && Main.keepsWallpaper();
         if (keep) on = false;
+        if (on && CoverSurface.ownsPicture()) {
+            // The surface route is the only renderer while it is on: nothing is composed,
+            // encoded or sent to the wallpaper process, and no view of that route goes up.
+            // The shade's backdrop is a renderer of its own and keeps its picture, like the
+            // clock's palette; the way out still falls through below, so a cover the process
+            // took before the switch is taken down with everything else.
+            CoverSurface.setArt(art);
+            // The square's card is a view in the window and stays one; only the backdrop behind
+            // it moves to the surface route.
+            boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;
+            if (card && art != null) CoverCardLayer.publish(art);
+            // The motion lookup runs here as it always did; it now hands its video to the
+            // surface layer instead of the wallpaper process.
+            MotionCover.onCover(card);
+            if (art != null) {
+                ShadeLayer.setArt(art);
+                PaletteThrottle.INSTANCE.retriggerSoon(PALETTE_AFTER_PUSH_MS);
+            }
+            return;
+        }
+        // The surface route's copy, beside the one this method sends the wallpaper process.
+        // Off, this only keeps the picture for a switch turned on mid-song.
+        CoverSurface.setArt(on ? art : null);
         Intent out = wallpaperIntent("art");
         out.putExtra("cardmode", Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD);
         // The blur travels with the cover. A lyricblur broadcast is one shot - dropped, or
@@ -1174,6 +1198,9 @@ public final class CoverPush {
     public static void sendToWallpaper(String op, boolean on, long decidedAt) {
         Context c = Main.sAppCtx;
         if (c == null) return;
+        // The same answer the wallpaper process gets, for the surface route's own layers: the
+        // lyrics' frost is part of the look, not of the transport.
+        if ("lyricblur".equals(op)) CoverSurface.setFrost(on);
         Intent out = wallpaperIntent(op);
         out.putExtra("on", on);
         if (decidedAt > 0L) out.putExtra("blurseq", decidedAt);
@@ -1404,7 +1431,8 @@ public final class CoverPush {
      */
     public static void precomposeAsync(final long delayMs) {
         final Context ctx = Main.sAppCtx;
-        if (ctx == null || sPrePending || !precomposeWanted()) return;
+        // Nothing to pre-compose for: the surface route composes nothing.
+        if (ctx == null || CoverSurface.ownsPicture() || sPrePending || !precomposeWanted()) return;
         sPrePending = true;
         Main.worker().postDelayed(new Runnable() {
             @Override
@@ -1479,6 +1507,8 @@ public final class CoverPush {
     public static void sendKeptFirst() {
         Context ctx = Main.sAppCtx;
         if (ctx == null || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return;
+        // The surface route has no kept cover over there to ask for.
+        if (CoverSurface.ownsPicture()) return;
         if (!hasActiveKeptCover()) return;
         String key = sKeptKey;
         boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;

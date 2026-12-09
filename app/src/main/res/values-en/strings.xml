@@ -9,6 +9,7 @@
     <string name="about_feedback">Feedback</string>
     <string name="about_feedback_summary">https://github.com/zyl6932/HyperMusicCover/issues</string>
     <string name="cover_bias">Vertical position</string>
+    <string name="cover_surface">Cover renderer (experimental)</string>
     <string name="cover_motion">Motion cover</string>
     <string name="cover_motion_on_data">Download on mobile data</string>
     <string name="cover_enabled">Enable lock screen music cover</string>

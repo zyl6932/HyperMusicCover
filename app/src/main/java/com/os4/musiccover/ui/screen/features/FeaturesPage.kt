@@ -261,6 +261,20 @@ private fun CoverGroup(
                 ModuleBridge.setCoverStyle(context, "mode", it.toFloat())
             },
         )
+        // 封面渲染路径: the experimental surface renderer in place of the wallpaper process.
+        // Both styles with a picture draw it there (the square keeps its card and only moves
+        // the backdrop), so it is hidden under 保留壁纸 alone. A route change takes effect on
+        // the next entry into cover mode: flipping it while one is up would leave the other
+        // route's picture behind.
+        if (module.coverStyle != 2) SwitchPreference(
+            title = stringResource(R.string.cover_surface),
+            checked = module.coverSurface,
+            enabled = enabled,
+            onCheckedChange = {
+                onChange(module.copy(coverSurface = it))
+                ModuleBridge.setCoverSurface(context, it)
+            },
+        )
         // The square's size, place and corners were sliders here and are fixed - it fills the room
         // it has, sits in the middle of it, and takes the media card's own corner radius, all of
         // which are the same answer on every device. See CoverCardStyle.

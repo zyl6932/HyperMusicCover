@@ -1,6 +1,7 @@
 package com.os4.musiccover.cover;
 
 import com.os4.musiccover.Gen;
+import com.os4.musiccover.cover.surface.CoverSurface;
 import com.os4.musiccover.Main;
 import com.os4.musiccover.ProbeGuard;
 import com.os4.musiccover.Settings;
@@ -237,6 +238,12 @@ public final class MotionCover {
                     return;
                 }
                 if (shared == null) return;
+                if (CoverSurface.ownsPicture()) {
+                    // The surface route's video layer plays this itself; the wallpaper process
+                    // has no cover to put it into while the route is on.
+                    CoverSurface.setMotion(shared);
+                    return;
+                }
                 Intent i = new Intent("com.os4.musiccover.WPROBE");
                 i.setPackage("com.miui.miwallpaper");
                 i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
@@ -262,6 +269,10 @@ public final class MotionCover {
         } else {
             Context ctx = Main.sAppCtx;
             if (ctx == null) return;
+            if (CoverSurface.ownsPicture()) {
+                CoverSurface.setMotion(null);
+                return;
+            }
             Intent i = new Intent("com.os4.musiccover.WPROBE");
             i.setPackage("com.miui.miwallpaper");
             i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
