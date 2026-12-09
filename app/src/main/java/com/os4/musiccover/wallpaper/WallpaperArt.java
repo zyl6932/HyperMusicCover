@@ -73,6 +73,20 @@ public final class WallpaperArt {
     }
 
     /**
+     * The frosted copy already made for this fitted picture, or null. Never blurs: the caller
+     * is the upload hook, and a full-screen frost there is the same half-built frame as an
+     * inline crop (#155). Null with the blur on means "fit and frost this off the GL thread".
+     */
+    public static Bitmap frostedCached(Bitmap sharp) {
+        if (sharp == null || !WallpaperProbe.sLyricBlur) return sharp;
+        synchronized (WallpaperProbe.class) {
+            if (sFrosted != null && sFrostedOf == sharp && !sFrosted.isRecycled()) return sFrosted;
+            if (sFrosted2 != null && sFrostedOf2 == sharp && !sFrosted2.isRecycled()) return sFrosted2;
+        }
+        return null;
+    }
+
+    /**
      * The frosted copy of one fitted picture, made once. Called off the GL thread first.
      *
      * Two are kept, because a track change needs both ends of its crossfade at the same time -
@@ -156,6 +170,48 @@ public final class WallpaperArt {
         WallpaperProbe.sFitted = fitted;
         WallpaperProbe.sFittedOf = art;
         return fitted;
+    }
+
+    /** The pending fit, so one miss cannot queue the same work once per upload. */
+    private static Bitmap sFitLaterArt;
+    private static int sFitLaterW, sFitLaterH;
+
+    /**
+     * Fits (and frosts, if the lyrics have it on) one picture for a texture size away from the
+     * GL thread, then asks the wallpaper to draw it. The upload hook calls this instead of
+     * cropping inline: the crop runs inside the OEM's onSurfaceCreated(), and the surface stays
+     * half-built for as long as it takes - long enough on a 2K texture for the compositor to
+     * catch a frame and show the wallpaper jumping scale (#155).
+     */
+    public static void fitLater(final Bitmap art, final int w, final int h) {
+        if (art == null || w <= 0 || h <= 0) return;
+        synchronized (WallpaperProbe.class) {
+            if (sFitLaterArt == art && sFitLaterW == w && sFitLaterH == h) return;
+            sFitLaterArt = art;
+            sFitLaterW = w;
+            sFitLaterH = h;
+        }
+        composer().post(new Runnable() {
+            @Override
+            public void run() {
+                if (WallpaperProbe.sArt != art) return;
+                try {
+                    Bitmap fitted = art.getWidth() == w && art.getHeight() == h
+                            ? art : centerCrop(art, w, h);
+                    if (WallpaperProbe.sLyricBlur) frostedOf(fitted);
+                    synchronized (WallpaperProbe.class) {
+                        if (WallpaperProbe.sArt != art) return;
+                        WallpaperProbe.sFitted = fitted;
+                        WallpaperProbe.sFittedOf = art;
+                    }
+                    Xp.log(WallpaperProbe.TAG + "fitted the cover for " + w + "x" + h
+                            + " off the GL thread");
+                    WallpaperEngines.reloadTexture();
+                } catch (Throwable t) {
+                    Xp.w(WallpaperProbe.TAG + "could not fit the cover off the GL thread: " + t);
+                }
+            }
+        });
     }
 
     public static void saveArtLater(final Context ctx, final byte[] jpg) {

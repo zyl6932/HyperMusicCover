@@ -51,6 +51,11 @@ public class WallpaperProbe {
     public static volatile Bitmap sFitted;
     public static volatile Bitmap sFittedOf;
     /**
+     * The last bitmap this process gave the keyguard texture, at that texture's size. A
+     * fitting miss shows this instead of cropping inside onSurfaceCreated() (#155).
+     */
+    public static volatile Bitmap sLastUploaded;
+    /**
      * Give the keyguard a texture the size of the SCREEN instead of the size of the wallpaper
      * file. On by default; the `texfit` probe turns it off.
      *
@@ -843,18 +848,35 @@ public class WallpaperProbe {
                                 && had.getWidth() == w && had.getHeight() == h) {
                             fitted = had;                   // already fitted for this texture
                         } else {
-                            fitted = WallpaperArt.centerCrop(art, w, h);
-                            sFitted = fitted;
-                            sFittedOf = art;
+                            // Never crop on this thread. It runs inside the OEM's own
+                            // onSurfaceCreated(), and a full-screen crop here leaves the
+                            // surface half-built long enough for the compositor to catch a
+                            // frame of it - the wallpaper jumping scale (#155). Show the last
+                            // picture already made for this texture, and fit this one where
+                            // there is time.
+                            WallpaperArt.fitLater(art, w, h);
+                            Bitmap last = sLastUploaded;
+                            if (last == null || last.isRecycled()
+                                    || last.getWidth() != w || last.getHeight() != h) {
+                                return chain.proceed(args);
+                            }
+                            fitted = last;
                         }
-                        fitted = WallpaperArt.frostedIfWanted(fitted);
-                        args[0] = fitted;
+                        // A missing frost is made off this thread too: a full-screen blur
+                        // here is the same half-built frame, only longer.
+                        Bitmap shown = WallpaperArt.frostedCached(fitted);
+                        if (shown == null) {
+                            WallpaperArt.fitLater(art, w, h);
+                            shown = fitted;
+                        }
+                        args[0] = shown;
+                        sLastUploaded = shown;
                         // The first upload after a push is the one the user sees. Later ones (a
                         // fade's frames) leave the mark where it was, so `op timing` reports the
                         // moment the new cover reached the screen, not the end of its animation.
                         if (sTmUploaded == 0L) sTmUploaded = SystemClock.uptimeMillis();
                         Xp.log(TAG + "wallpaper texture REPLACED " + describe(orig)
-                                + " -> " + describe(fitted)
+                                + " -> " + describe(shown)
                                 + (fitted == art ? " (no rescale)" : ""));
                     }
                 }
