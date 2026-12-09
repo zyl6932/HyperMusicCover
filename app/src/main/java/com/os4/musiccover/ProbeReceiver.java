@@ -12,6 +12,7 @@ import com.os4.musiccover.clock.ClockViews;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverPalette;
 import com.os4.musiccover.cover.CoverPush;
+import com.os4.musiccover.cover.CoverSurfaceProbe;
 import com.os4.musiccover.cover.MotionCover;
 import com.os4.musiccover.cover.PaletteThrottle;
 import com.os4.musiccover.feature.FeatureHost;
@@ -531,6 +532,13 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
                     + " | bgNow " + Diagnostics.layerState(CoverPush.videoSurfaceView("keyguard_background_layer"))
                     + " | deducted " + Diagnostics.layerState(dd)
                     + " | oem " + Main.depthFlags());
+        } else if ("cvprobe".equals(op)) {
+            // Phase 0 of the surface route: a full-screen SurfaceView under the lock screen's
+            // views, either a dim sheet (does the glass darken with it?) or a test picture
+            // (visible? sampled? does the doze/zoom move it?). See CoverSurfaceProbe.
+            String mode = i.getStringExtra("mode");
+            CoverSurfaceProbe.apply(c, i.getBooleanExtra("on", true), mode);
+            setResultData("cvprobe mode=" + (mode == null ? "current" : mode));
         } else if ("layer".equals(op)) {
             // One of MIUI's three wallpaper layers set to a visibility, once, so the
             // screen says which one is drawing what. which = fg | bg | deducted.
