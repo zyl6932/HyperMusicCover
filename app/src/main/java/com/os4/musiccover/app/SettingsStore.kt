@@ -216,6 +216,7 @@ object SettingsStore {
             coverFeature = p.getBoolean(SettingSpec.COVER_FEATURE.key, state.coverFeature),
             bias = p.getFloat(SettingSpec.BIAS.key, state.bias),
             coverStyle = p.getInt(SettingSpec.COVER_STYLE.key, state.coverStyle),
+            coverSurface = p.getBoolean(SettingSpec.COVER_SURFACE.key, state.coverSurface),
             clockHeightDp = p.getFloat(SettingSpec.CLOCK_HEIGHT.key, state.clockHeightDp),
             clockSize = if (p.contains(SettingSpec.CLOCK_SIZE.key)) {
                 p.getFloat(SettingSpec.CLOCK_SIZE.key, state.clockSize)

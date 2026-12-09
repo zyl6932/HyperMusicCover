@@ -6,6 +6,7 @@ import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverCardStyle;
 import com.os4.musiccover.cover.CoverPush;
 import com.os4.musiccover.cover.MotionCover;
+import com.os4.musiccover.cover.surface.CoverSurface;
 import com.os4.musiccover.fingerprint.Fingerprint;
 import com.os4.musiccover.wallpaper.KeepDim;
 import android.content.Context;
@@ -674,6 +675,24 @@ public final class Settings {
                 out.putFloat(SettingSpec.COVER_CARD_FILL.key, s.fill);
                 out.putFloat(SettingSpec.COVER_CARD_POS.key, s.pos);
             });
+
+    /**
+     * 封面渲染路径: the experimental surface renderer under the lock screen window, in place of
+     * the wallpaper process's texture. Off by default, and the wallpaper route is untouched
+     * while it is off. On, the surface route is the only renderer for the full-screen style:
+     * CoverPush stops composing, encoding and sending a cover, and the picture goes here only.
+     * Enter cover mode again after flipping it; a route change while one is up would leave the
+     * other route's picture on screen.
+     */
+    public static final Bool COVER_SURFACE = new Bool(SettingSpec.COVER_SURFACE)
+            .op("coversurface", "on", Absent.IGNORE).absent(false).save(Save.NONE)
+            .apply((c, v) -> {
+                // A bound effect replaces the table's own set: the switch is read from it.
+                Settings.COVER_SURFACE.set(v);
+                CoverSurface.refresh();
+                return true;
+            })
+            .file("coversurface");
 
     // The clock.
 
