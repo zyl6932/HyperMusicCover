@@ -209,6 +209,25 @@ public final class ClockGlass {
     /** TimeView.GLASS_EDGE_PX_INDEX: the glass edge band's width, in pixels (default 30). */
     static final int GLASS_EDGE_PX = 19;
 
+    /**
+     * The scale the glyphs are drawn at, asked a few times a frame rather than per call: the
+     * OEM calls setMiGlass several times per glyph per frame while the clock animates, and
+     * walking the ancestor chain for every one of those was the guard's largest per-call cost.
+     * The bucket is deliberately coarser than a frame (4ms): the value cannot change within a
+     * frame, and landing on either side of a bucket boundary only means one extra walk.
+     */
+    private static long sScaleBucket = Long.MIN_VALUE;
+    private static float sScaleK = 1f;
+
+    private static float drawnScaleNow(View v) {
+        long bucket = android.os.SystemClock.uptimeMillis() >> 2;
+        if (bucket != sScaleBucket) {
+            sScaleBucket = bucket;
+            sScaleK = Main.drawnScale(v);
+        }
+        return sScaleK;
+    }
+
     public static void armMiGlassGuard() {
         if (sMiGlassGuardArmed) return;
         sMiGlassGuardArmed = true;
@@ -216,35 +235,59 @@ public final class ClockGlass {
             Xp.hookAll("sysui.clock.glass_set", View.class, "setMiGlass", chain -> {
                 Object self = chain.getThisObject();
                 if (!(self instanceof View) || !declaresGlass((View) self)) return chain.proceed();
-                Object[] args = chain.getArgs().toArray();
-                boolean restored = false;
-                if (args.length >= 1 && args[0] instanceof float[]) {
+                final View view = (View) self;
+                // The OEM pushes glassData through this setter in the thousands per second while
+                // the clock draws. Ask the cheap questions first and hand the call back untouched
+                // when nothing below would change the array: copying the argument list and
+                // cloning the floats on every call was what kept the AOD's main thread busy
+                // (measured 2026-12-09: SystemUI main 58% in AOD with this module loaded, 2%
+                // without it).
+                final boolean hold = Main.sCoverMode && !Main.sScreenOn
+                        && AodColour.colourHeldByUs();
+                final boolean scale = Main.sCoverMode || ClockCollapse.active();
+                java.util.List<Object> passed = chain.getArgs();
+                Object arg0 = passed.isEmpty() ? null : passed.get(0);
+                float[] oem = null;
+                if (arg0 instanceof float[]) {
                     try {
-                        float[] oem = (float[]) Xp.getObjectField((View) self, "glassData");
-                        if (oem != null && oem.length >= 42) {
-                            args[0] = oem;
-                            restored = true;
-                        }
+                        float[] g = (float[]) Xp.getObjectField(view, "glassData");
+                        if (g != null && g.length >= 42) oem = g;
                     } catch (Throwable ignored) {
                     }
+                }
+                boolean restore = oem != null && arg0 != oem;
+                if (!restore && !hold && !scale) return chain.proceed();
+                Object[] args = passed.toArray();
+                boolean restored = false;
+                if (restore) {
+                    // HyperLight rewrites the COPY handed to setMiGlass, never the view's field.
+                    args[0] = oem;
+                    restored = true;
                 }
                 // The always-on displays whose colour is ours (aodColourOurs). The colour pushed
                 // here is the OEM's palette, computed from the wallpaper - which in cover mode is
                 // our album art - and that palette would repaint the clock a moment after the
                 // screen goes off. So the colour is dropped and the first lightness the doze inks
                 // with is held instead, which is what holdAodColour() holds too.
-                if (Main.sCoverMode && !Main.sScreenOn && AodColour.colourHeldByUs() && args[0] instanceof float[]) {
+                if (hold && args[0] instanceof float[]) {
                     float[] a = (float[]) args[0];
                     if (a.length >= 42) {
                         // Luminance, not max: the palette's gold is (1.0, 0.694, 0.384), whose
                         // max is 1.0 - neutralising on that turns the clock pure white. Its
                         // luminance is 0.736, which is the neutral the doze was inking before the
                         // palette landed (measured 189/255 = 0.741 on screen).
-                        float mx = AodColour.luminance(a[11], a[12], a[13]);
-                        if (Float.isNaN(Main.sAodGrey)) Main.sAodGrey = mx;
-                        float[] neutral = a.clone();
-                        neutral[11] = neutral[12] = neutral[13] = Main.sAodGrey;
-                        args[0] = neutral;
+                        if (Float.isNaN(Main.sAodGrey)) {
+                            Main.sAodGrey = AodColour.luminance(a[11], a[12], a[13]);
+                        }
+                        // Only when the colour actually differs. The doze hands its palette back
+                        // on every redraw, but a call that already carries the held value needs
+                        // no copy - and the AOD redraws this setter thousands of times a second.
+                        float kept = Main.sAodGrey;
+                        if (a[11] != kept || a[12] != kept || a[13] != kept) {
+                            float[] neutral = a.clone();
+                            neutral[11] = neutral[12] = neutral[13] = kept;
+                            args[0] = neutral;
+                        }
                     }
                 }
                 // The glass edge as wide on screen as the glyph it is the edge of (#39). The
@@ -261,21 +304,26 @@ public final class ClockGlass {
                 // would be at full size, before the collapse's scale and lift, and nothing here
                 // moves the sampling. Filling the glyph solid to hide it was tried and was too
                 // bright (user, 2026-10-06).
-                if ((Main.sCoverMode || ClockCollapse.active()) && args[0] instanceof float[]) {
+                if (scale && args[0] instanceof float[]) {
                     float[] a = (float[]) args[0];
-                    float k = Main.drawnScale((View) self);
+                    float k = drawnScaleNow(view);
                     if (a.length > GLASS_EDGE_PX && k > 0f && k < 0.995f) {
-                        float[] scaled = a.clone();
-                        scaled[GLASS_EDGE_PX] = a[GLASS_EDGE_PX] * k;
-                        args[0] = scaled;
+                        float edge = a[GLASS_EDGE_PX] * k;
+                        // Same early-out as the colour above: the repeated calls of one frame
+                        // carry the same value and must not each allocate a copy.
+                        if (a[GLASS_EDGE_PX] != edge) {
+                            float[] scaled = a.clone();
+                            scaled[GLASS_EDGE_PX] = edge;
+                            args[0] = scaled;
+                        }
                     }
                 }
                 int hits = ++sMiGlassGuardHits;
                 // The first few fires prove which view carries the clock's glass and that the
                 // field is there to hand back; the rest are counted rather than spammed.
-                if (hits <= 5 || hits % 50 == 0) {
+                if (hits <= 5 || hits % 200 == 0) {
                     Xp.d(Main.TAG + "setMiGlass guard fired (" + hits + ") on "
-                            + Main.viewIdOf((View) self) + " restored=" + restored);
+                            + Main.viewIdOf(view) + " restored=" + restored);
                 }
                 return chain.proceed(args);
             });

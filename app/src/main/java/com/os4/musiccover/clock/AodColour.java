@@ -68,6 +68,26 @@ public final class AodColour {
      *
      * @return true when a glyph was rewritten and so needs the redraw
      */
+    /** The three glyph ids, resolved once. See glyphRids(). */
+    private static final int[] sGlyphRids = new int[3];
+    private static final String[] GLYPH_IDS = {"hour_view", "minute_view", "colon_view"};
+
+    /**
+     * The glyph resource ids, resolved once. getIdentifier answers by walking the resources
+     * tables by name, and this runs from holdAodColour() on every doze frame: across one
+     * lock-screen transition the trace showed 175 calls costing 306ms (2026-12-09), and the
+     * lookups were the bulk of each call. Ids do not change while the process lives.
+     */
+    private static int[] glyphRids(View root) {
+        if (sGlyphRids[0] == 0) {
+            for (int i = 0; i < GLYPH_IDS.length; i++) {
+                sGlyphRids[i] = root.getContext().getResources()
+                        .getIdentifier(GLYPH_IDS[i], "id", "com.android.systemui");
+            }
+        }
+        return sGlyphRids;
+    }
+
     static boolean holdAodColour() {
         if (!Main.sCoverMode || Main.sScreenOn || !colourHeldByUs()) return false;
         // A doze that kept the cover's clock is showing the LOCK SCREEN's clock, so it holds the
@@ -77,10 +97,10 @@ public final class AodColour {
         boolean cover = ClockCollapse.aodHeld() && ClockGlass.sAodCoverGlassSet;
         boolean wrote = false;
         for (View root : Main.clockRoots()) {
-            for (String id : new String[]{"hour_view", "minute_view", "colon_view"}) {
+            int[] rids = glyphRids(root);
+            for (int gi = 0; gi < GLYPH_IDS.length; gi++) {
                 try {
-                    int rid = root.getContext().getResources()
-                            .getIdentifier(id, "id", "com.android.systemui");
+                    int rid = rids[gi];
                     View t = rid == 0 ? null : root.findViewById(rid);
                     if (t == null || t.getVisibility() != View.VISIBLE) continue;
                     float[] g = (float[]) Xp.getObjectField(t, "glassData");
