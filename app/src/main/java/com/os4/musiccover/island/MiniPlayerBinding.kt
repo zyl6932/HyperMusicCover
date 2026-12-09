@@ -52,11 +52,16 @@ internal class MiniPlayerBinding(
     private fun ink(title: Boolean = true): Int {
         val ctx = Main.sAppCtx ?: views.context
         val color = IslandMaterial.ink(ctx)[if (title) 0 else 1]
+        val base = color or 0xFF000000.toInt()
+        // The action buttons are never on the full-AOD plate: the doze hides the shortcuts
+        // (HIDE_AOD_SHORTCUTS), so their glyphs have no dark plate to follow. Blended anyway,
+        // the wake's last AOD frames turned them white on a light wallpaper - and at pure white
+        // the tint was dropped as "no tint", taking the filter off for a frame (#175).
+        if (!title) return base
         // The AOD darkens the plate under the light frost, and the frost's near black, kept on
         // it, could not be read on the lock screen (2026-10-24). Toward white as deep as the
         // plate has gone, so the words turn with it rather than at once.
         val dim = MiniPlayerRuntime.aodDimFraction
-        val base = color or 0xFF000000.toInt()
         return if (dim <= 0f) base
         else androidx.core.graphics.ColorUtils.blendARGB(base, android.graphics.Color.WHITE, dim)
     }
