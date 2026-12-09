@@ -279,6 +279,8 @@
     <string name="mini_status_at_date">Bottom status info shown after the date</string>
     <string name="mini_status_at_date_summary">Off: back at the bottom</string>
     <string name="mini_fod_lift">Keep the lock screen island clear of the under-display short-focus fingerprint sensor</string>
+    <string name="mini_cover_in_island">Show cover &amp; lyrics with island</string>
+    <string name="mini_cover_in_island_summary">Keep the music island while toggling cover and lyrics with a two-finger tap; lyric area adapts to available space</string>
     <string name="mini_nav_keep_on_summary">While an Amap navigation or transit page is up</string>
 
     <!-- What the two demonstrations are called, page by page; see the default strings for the rule. -->

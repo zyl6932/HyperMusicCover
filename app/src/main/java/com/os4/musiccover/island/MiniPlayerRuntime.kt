@@ -84,6 +84,27 @@ object MiniPlayerRuntime {
         ?: JSONObject(configJson(context)).optBoolean(MiniPlayerConfig.NAV_KEEP_ON)
             .also { navKeepOnSaved = it }
 
+    /** MiniPlayerConfig.ENABLED && MiniPlayerConfig.COVER_IN_ISLAND as saved; kept by applyConfig. */
+    @Volatile private var coverInIslandSaved: Boolean? = null
+
+    /** Whether cover mode and lyrics coexist with the lock screen island without forcing the native card. */
+    @JvmStatic fun coverInIsland(): Boolean {
+        coverInIslandSaved?.let { return it }
+        val ctx = Main.sAppCtx ?: return false
+        val config = JSONObject(configJson(ctx))
+        return (config.optBoolean(MiniPlayerConfig.ENABLED) &&
+            config.optBoolean(MiniPlayerConfig.COVER_IN_ISLAND)).also { coverInIslandSaved = it }
+    }
+
+    /**
+     * Adaptive lower boundary on screen (px) for lyrics and square cover while coexisting with the
+     * lock screen island, or NaN when disabled or unavailable.
+     */
+    @JvmStatic fun adaptiveFloorOnScreen(): Float {
+        if (!coverInIsland()) return Float.NaN
+        return live().mapNotNull { it.adaptiveFloorOnScreen() }.minOrNull() ?: Float.NaN
+    }
+
     /**
      * Whether the bottom's lasting lines stand after the date (DateStatus): with the islands on
      * and the setting on, which is how it has been since 2026-10-09; off puts them back at the
@@ -103,9 +124,15 @@ object MiniPlayerRuntime {
             navKeepOnSaved = keep
             ImmersiveHost.navKeepOnChanged()
         }
+        val parsed = JSONObject(saved)
+        val coverIsland = parsed.optBoolean(MiniPlayerConfig.ENABLED) &&
+            parsed.optBoolean(MiniPlayerConfig.COVER_IN_ISLAND)
+        val coverIslandChanged = coverIsland != coverInIslandSaved
+        coverInIslandSaved = coverIsland
         syncNotificationGrouping(context)
         lastRoot?.get()?.let { root -> root.post { attach(root, lastShortcutController?.get()) } }
         refresh()
+        if (coverIslandChanged) Main.onCoverInIslandChanged()
     }
 
     private fun syncNotificationGrouping(context: Context) {
@@ -154,6 +181,7 @@ object MiniPlayerRuntime {
         installTask?.let { Gen.removeCallbacks(it) }
         installTask = null
         lastRebindAt = 0L
+        coverInIslandSaved = null
         val all = synchronized(controllers) {
             val held = controllers.entries.map { it.key to it.value }
             controllers.clear()
@@ -1885,11 +1913,11 @@ object MiniPlayerRuntime {
      * route applies.
      */
     @JvmStatic fun prepareSceneEntry(): Boolean =
-        live().any { it.beginTransition(toNative = true, scene = true) }
+        !coverInIsland() && live().any { it.beginTransition(toNative = true, scene = true) }
 
     /** Out of the cover or lyrics: the card shrinks back into the pill. */
     @JvmStatic fun prepareSceneExit(): Boolean =
-        live().any { it.beginTransition(toNative = false, scene = true) }
+        !coverInIsland() && live().any { it.beginTransition(toNative = false, scene = true) }
 
     @JvmStatic fun transitionActive(): Boolean = live().any { it.transitionActive() }
 

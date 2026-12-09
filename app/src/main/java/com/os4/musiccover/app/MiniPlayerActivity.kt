@@ -188,6 +188,11 @@ private fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                         // full-screen doze now. See MiniPlayerConfig.HIDE_AOD_SHORTCUTS.
                         // A switch was here and is gone: a long line scrolls once and rests cut.
                         // See MiniPlayerView.scrollOnce.
+                        SwitchPreference(title = stringResource(R.string.mini_cover_in_island),
+                            summary = stringResource(R.string.mini_cover_in_island_summary),
+                            checked = config.optBoolean(MiniPlayerConfig.COVER_IN_ISLAND),
+                            enabled = ready,
+                            onCheckedChange = { push(MiniPlayerConfig.COVER_IN_ISLAND, it) })
                         SwitchPreference(title = stringResource(R.string.mini_nav_keep_on),
                             summary = stringResource(R.string.mini_nav_keep_on_summary),
                             checked = config.optBoolean(MiniPlayerConfig.NAV_KEEP_ON),
