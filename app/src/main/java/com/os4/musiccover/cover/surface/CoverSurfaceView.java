@@ -537,7 +537,11 @@ final class CoverSurfaceView {
                 drawCover(cv, b, cw, ch);
                 if (sMark) drawMark(cv, cw, ch);
             } else {
-                cv.drawColor(Color.BLACK);
+                // Nothing to draw on this layer: transparent, not black. It is one layer of a
+                // TRANSLUCENT window - the other layer is what should show. A rebuilt surface
+                // whose picture has already been recycled used to paint black here at alpha 1,
+                // the black cover seen after changing tracks while unlocked (2026-12-09).
+                cv.drawColor(Color.TRANSPARENT);
             }
         } catch (Throwable t) {
             Xp.log(TAG + "draw failed: " + t);
