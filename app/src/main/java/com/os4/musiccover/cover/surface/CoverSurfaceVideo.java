@@ -82,8 +82,15 @@ final class CoverSurfaceVideo {
     private static volatile String sPlaying;
     private static volatile long sFadeMs = 370L;
     private static volatile boolean sFrameSeen;
-    /** The lyrics' frost, mixed in by the compose shader. */
-    private static volatile boolean sFrost;
+    /**
+     * The lyrics' frost, eased the way WallpaperVideo eases it: 350ms, a step per frame, so the
+     * video goes sharp to frosted with the still next to it instead of cutting.
+     */
+    private static volatile boolean sFrostWant;
+    private static float sFrost;
+    private static float sFrostTarget;
+    private static long sFrostAt;
+    private static final float FROST_MS = 350f;
 
     private CoverSurfaceVideo() {
     }
@@ -180,7 +187,7 @@ final class CoverSurfaceVideo {
 
     /** The lyrics' frost, as the still layers get it. Main thread. */
     static void setFrost(boolean on) {
-        sFrost = on;
+        sFrostWant = on;
         if (sPlayer != null) postFrame();
     }
 
@@ -515,6 +522,21 @@ final class CoverSurfaceVideo {
     };
 
     private static void compose() {
+        // The lyrics' frost moves a step per frame, as WallpaperVideo's does.
+        float frostTo = sFrostWant ? 1f : 0f;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (frostTo != sFrostTarget) {
+            sFrostTarget = frostTo;
+            sFrostAt = now;
+        }
+        if (sFrost != frostTo) {
+            long dt = sFrostAt == 0L ? 16L : Math.min(50L, Math.max(1L, now - sFrostAt));
+            sFrost = frostTo > sFrost ? Math.min(frostTo, sFrost + dt / FROST_MS)
+                    : Math.max(frostTo, sFrost - dt / FROST_MS);
+            if (sFrost != frostTo && sGl != null) sGl.postDelayed(RENDER, 16L);
+        }
+        sFrostAt = now;
+
         int[] i1 = new int[1];
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, i1, 0);
         int oldFbo = i1[0];
@@ -576,7 +598,7 @@ final class CoverSurfaceVideo {
         GLES20.glUniform3f(loc(prog, "uBand"), top, coverH,
                 Math.min(240f, Math.round(coverH / 4f)));
         GLES20.glUniform1f(loc(prog, "uAlpha"), 1f);
-        GLES20.glUniform1f(loc(prog, "uFrost"), sFrost ? 1f : 0f);
+        GLES20.glUniform1f(loc(prog, "uFrost"), sFrost);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
         // 4. to the surface; the FBO's rows are the picture's, the screen's are the other way up

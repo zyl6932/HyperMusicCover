@@ -90,10 +90,11 @@ final class CoverSurfaceView {
     /** "dim" or "art" for the phase 0 probe; null for the real cover. */
     private static String sDebugMode;
     /**
-     * A corner mark on the real cover while the route is new, so the phone can say which
-     * renderer is drawing what. On until the route has been judged; `op csurface --ez mark false`.
+     * A corner mark on the real cover, off by default - the route is judged and shipping a
+     * label on people's lock screens is not acceptable. `op csurface --ez mark true` turns it
+     * on for a debugging session.
      */
-    private static boolean sMark = true;
+    private static boolean sMark;
 
     private CoverSurfaceView() {
     }
@@ -218,10 +219,16 @@ final class CoverSurfaceView {
         });
     }
 
-    /** A relock after an unlock that kept the picture: back at once, on the frame it shows. */
+    /**
+     * A relock after an unlock that kept the picture: back at once, on the frame it shows.
+     * Whatever fade is still running is cut here - it is an exit that is no longer wanted,
+     * and letting it finish would leave the cover at zero when the screen lights up.
+     */
     static void restoreKept() {
-        if (sCur == null || sShown == null || sHiding) return;
-        if (sFade != null) return;
+        if (sCur == null || sShown == null) return;
+        cancelFade(false);
+        sHiding = false;
+        sTarget = null;
         applyViewScale();
         SurfaceView other = sCur == sA ? sB : sA;
         applyAlpha(other, 0f);
@@ -299,6 +306,10 @@ final class CoverSurfaceView {
             return;
         }
         if (sSlot != null && sSlot.getParent() == root && sSlot.isAttachedToWindow()) return;
+        // The window was rebuilt (an unlock and relock): the picture kept for exactly this
+        // moment must not be dropped with the old views, or the new lock screen fades in over
+        // the wallpaper first.
+        Bitmap keep = sShown;
         detach();
         FrameLayout slot = new FrameLayout(root.getContext());
         // A view without an id in a ConstraintLayout crashes SystemUI when the keyguard swaps
@@ -329,6 +340,15 @@ final class CoverSurfaceView {
         applyAlpha(a, 0f);
         applyAlpha(b, 0f);
         applyAlpha(veil, sVeilAlpha);
+        if (keep != null && !keep.isRecycled()) {
+            // Straight on, at full strength, on the new layer: the first frame that can show
+            // it does, with no fade.
+            sShown = keep;
+            sCur = b;
+            setArt(b, keep);
+            applyAlpha(b, 1f);
+            redraw(b);
+        }
         Xp.log(TAG + "slot in the lock screen window");
         root.invalidate();
     }
