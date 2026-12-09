@@ -1,6 +1,7 @@
 package com.os4.musiccover.cover;
 
 import com.os4.musiccover.Main;
+import com.os4.musiccover.Settings;
 import com.os4.musiccover.Xp;
 import com.os4.musiccover.card.MediaCard;
 import android.content.Context;
@@ -23,6 +24,10 @@ import android.view.View;
  */
 public final class AlbumArt {
     private AlbumArt() {}
+
+    static boolean isLarger(int newW, int newH, int curW, int curH) {
+        return Math.max(newW, newH) > Math.max(curW, curH);
+    }
 
     public static Bitmap albumArt(Context ctx) {
         return albumArt(ctx, true);
@@ -63,19 +68,30 @@ public final class AlbumArt {
         if (c != null) {
             MediaMetadata md = c.getMetadata();
             if (md != null) {
-                Bitmap b = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-                if (b == null) b = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
-                if (b == null && md.getDescription() != null) {
-                    b = md.getDescription().getIconBitmap();
-                }
+                Bitmap b = sessionBitmap(md);
                 if (b != null) {
                     if (sessionBits != null) sessionBits[0] = 1;
+                    final String uri = upgradeUri(md);
+                    if (uri != null) {
+                        Bitmap got = ArtUri.peek(uri);
+                        if (got != null && isLarger(got.getWidth(), got.getHeight(),
+                                b.getWidth(), b.getHeight())) {
+                            Xp.log(Main.TAG + "album art from " + c.getPackageName()
+                                    + "'s artwork URI " + got.getWidth() + "x" + got.getHeight()
+                                    + " \"" + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
+                            return got;
+                        }
+                        if (got == null && Settings.COVER_FEATURE.on() && !Main.keepsWallpaper()
+                                && ArtUri.readable(uri) != null) {
+                            ArtUri.warm(uri, art -> CoverPush.onArtUriReady(uri, art));
+                        }
+                    }
                     Xp.log(Main.TAG + "album art from " + c.getPackageName()
                             + " " + b.getWidth() + "x" + b.getHeight() + " \""
                             + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
                     return b;
                 }
-                String uri = artworkUri(md);
+                final String uri = artworkUri(md);
                 if (sessionBits != null && uri != null) {
                     Bitmap got = ArtUri.peek(uri);
                     if (got != null) {
@@ -85,7 +101,13 @@ public final class AlbumArt {
                                 + " \"" + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
                         return got;
                     }
-                    ArtUri.warm(uri);
+                    if (uri.equals(upgradeUri(md))) {
+                        if (Settings.COVER_FEATURE.on() && !Main.keepsWallpaper()) {
+                            ArtUri.warm(uri, art -> CoverPush.onArtUriReady(uri, art));
+                        }
+                    } else {
+                        ArtUri.warm(uri);
+                    }
                     // Held back only while the read is young and the card is not yet allowed -
                     // which is every try but the last one, and the last one would otherwise push
                     // nothing at all. Past the window, or once the read has failed, this falls
@@ -113,7 +135,23 @@ public final class AlbumArt {
     static String artworkUri(MediaMetadata md) {
         String u = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
         if (u == null || u.isEmpty()) u = md.getString(MediaMetadata.METADATA_KEY_ART_URI);
+        if (u == null || u.isEmpty()) u = upgradeUri(md);
         return u == null || u.isEmpty() ? null : u;
+    }
+
+    @android.annotation.SuppressLint("WrongConstant")
+    static String upgradeUri(MediaMetadata md) {
+        String u = md.getString(NetEaseArt.KEY_ART_URI);
+        return u == null || u.isEmpty() ? null : u;
+    }
+
+    static Bitmap sessionBitmap(MediaMetadata md) {
+        Bitmap b = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (b == null) b = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
+        if (b == null && md.getDescription() != null) {
+            b = md.getDescription().getIconBitmap();
+        }
+        return b;
     }
 
     /**
