@@ -152,14 +152,62 @@ final class LyricWindow {
         if (old != null && v != null && old.isAlive()) Gen.unpreDraw(old, HOST_PRE_DRAW);
         sHost = layer;
         sHostVto = null;
-        if (layer == null || v == null) return;
+        if (layer == null || v == null) {
+            moveHostDraw();
+            return;
+        }
         ViewTreeObserver vto = layer.getViewTreeObserver();
         // The keyguard's observer, not the view's: the view is a window of its own, and its own
         // tree only draws when the window does. This is what makes it step on the keyguard's
         // frames (the swipe's fade and zoom, the bouncer) the way it did as a child.
         Gen.preDraw(vto, HOST_PRE_DRAW);
         sHostVto = vto;
+        moveHostDraw();
     }
+
+    /** The observer {@link #HOST_DRAW} is on; it follows {@link #sHostVto}. */
+    private static ViewTreeObserver sHostDrawVto;
+    /** Inside HOST_DRAW: the observer refuses draw-listener changes during its own dispatch. */
+    private static boolean sInHostDraw;
+    private static final Runnable MOVE_HOST_DRAW = LyricWindow::moveHostDraw;
+
+    private static void moveHostDraw() {
+        // setHost is reachable from inside HOST_DRAW (the lyrics' traversal asks host(), which
+        // re-hosts after a keyguard rebuild), and removing a draw listener there throws.
+        if (sInHostDraw) {
+            Gen.post(MOVE_HOST_DRAW);
+            return;
+        }
+        ViewTreeObserver want = sView == null ? null : sHostVto;
+        ViewTreeObserver old = sHostDrawVto;
+        if (old == want) return;
+        if (old != null && old.isAlive()) Gen.undraw(old, HOST_DRAW);
+        sHostDrawVto = null;
+        if (want != null && want.isAlive()) {
+            Gen.draw(want, HOST_DRAW);
+            sHostDrawVto = want;
+        }
+    }
+
+    /**
+     * The lyrics' sync, made from the lock screen's draw: after every pre-draw of its frame and just
+     * before its own recording and sync. Both windows share the one render thread, and a sync waits
+     * for whatever frame it is drawing. Made at the start of the frame (the animation step), the
+     * lyrics' sync landed on the lock screen's previous frame still on the render thread - during a
+     * spring spread that frame is 7ms, and the main thread slept 6.4ms of every 8.3 behind it
+     * (trace 2026-12-10). Made here, the previous frame has had the whole traversal to finish.
+     * A frame the lock screen does not draw leaves the lyrics to their own traversal, as before.
+     */
+    private static final ViewTreeObserver.OnDrawListener HOST_DRAW = () -> {
+        LyricView v = sView;
+        if (v == null || !v.isDirty()) return;
+        sInHostDraw = true;
+        try {
+            drawFirst(v);
+        } finally {
+            sInHostDraw = false;
+        }
+    };
 
     /**
      * The pre-draw on the keyguard's tree, a different object from {@link LyricView}'s own: the
@@ -276,13 +324,13 @@ final class LyricWindow {
     private static boolean sRtAnimatorLooked;
 
     /**
-     * Draws the window now, from the frame's animation step, instead of in the traversal after
-     * the lock screen's own. Both windows' renderers share the one render thread, and the second
-     * to sync waits for it to finish the first one's frame: drawn second, the lyrics' sync waited
-     * out the lock screen's whole frame, blur and all - 4-5ms of the main thread's 8.3, every
-     * frame they moved (3.15ms a draw on average, 1970 draws in 39s, trace 2026-10-20). Drawn
-     * first, the render thread takes the lyrics' light frame while the main thread is still
-     * recording the lock screen's.
+     * Draws the window now, from the lock screen's draw ({@link #HOST_DRAW}), instead of in the
+     * traversal after the lock screen's own. Both windows' renderers share the one render thread,
+     * and the second to sync waits for it to finish the first one's frame: drawn second, the
+     * lyrics' sync waited out the lock screen's whole frame, blur and all - 4-5ms of the main
+     * thread's 8.3, every frame they moved (3.15ms a draw on average, 1970 draws in 39s, trace
+     * 2026-10-20). Drawn first, the render thread takes the lyrics' light frame before the lock
+     * screen's.
      *
      * The picture is the same: the step that decides it has already run in the frame's animation
      * callback (LyricView.frame), and the keyguard's pre-draw only re-steps a frame that has not

@@ -13,9 +13,46 @@ internal object StackOcclusion {
     fun overlaps(a: Box, b: Box): Boolean = a.w > 0f && a.h > 0f && b.w > 0f && b.h > 0f &&
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
-    fun <T> covers(row: Row<T>, all: List<Row<T>>): List<Shape> = all.asSequence()
-        .filter { it.key != row.key && it.visible && above(it, row) && overlaps(row.shape.box, it.shape.box) }
-        .map { it.shape }.toList()
+    /** True when [outer] completely covers [inner]'s rounded rectangle with no exposed corners. */
+    fun encloses(outer: Shape, inner: Shape): Boolean {
+        val a = outer.box
+        val b = inner.box
+        if (a.w <= 0f || a.h <= 0f || b.w <= 0f || b.h <= 0f) return false
+        if (a.x > b.x + 0.5f || a.x + a.w < b.x + b.w - 0.5f ||
+            a.y > b.y + 0.5f || a.y + a.h < b.y + b.h - 0.5f) return false
+        if (outer.radius <= inner.radius + 0.5f) return true
+        return a.x + outer.radius <= b.x + 0.5f && a.x + a.w - outer.radius >= b.x + b.w - 0.5f ||
+            a.y + outer.radius <= b.y + 0.5f && a.y + a.h - outer.radius >= b.y + b.h - 0.5f
+    }
+
+    fun <T> covers(row: Row<T>, all: List<Row<T>>): List<Shape> {
+        var out: ArrayList<Shape>? = null
+        for (i in all.indices) {
+            val other = all[i]
+            if (other.key != row.key && other.visible && above(other, row) &&
+                overlaps(row.shape.box, other.shape.box)) {
+                (out ?: ArrayList<Shape>(4).also { out = it }).add(other.shape)
+            }
+        }
+        return out ?: emptyList()
+    }
+
+    /** Populate [out] with overlapping shapes above [row], returning true if any single shape encloses it. */
+    fun <T> coversInto(row: Row<T>, all: List<Row<T>>, out: MutableList<Shape>): Boolean {
+        out.clear()
+        for (i in all.indices) {
+            val other = all[i]
+            if (other.key == row.key || !other.visible || !above(other, row)) continue
+            if (!overlaps(row.shape.box, other.shape.box)) continue
+            if (encloses(other.shape, row.shape)) {
+                out.clear()
+                out.add(other.shape)
+                return true
+            }
+            out.add(other.shape)
+        }
+        return false
+    }
 
     /** ExpandableViewInjector.stackingOutlineProvider: the OEM's two clips are alternatives. */
     fun visibleBottom(actual: Float, bottom: Float, stackingBottom: Float, minimum: Float): Float =

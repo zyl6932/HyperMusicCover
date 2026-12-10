@@ -847,10 +847,12 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
      * setLeftTopRightBottom moves the frame without a layout pass;
      * onLayout() below keeps a pass that happens anyway from putting the rest size back.
      */
+    private val hostLoc = IntArray(2)
     fun setMorphFrame(box: CoverMorphMotion.Box, radius: Float, materialAlpha: Float) {
         if (!morphing) return
         val host = parent as? View ?: return
-        val xy = traced("MC f.loc") { IntArray(2).also(host::getLocationOnScreen) }
+        traced("MC f.loc") { host.getLocationOnScreen(hostLoc) }
+        val xy = hostLoc
         val w = max(1, box.w.roundToInt())
         val h = max(1, box.h.roundToInt())
         val r = radius.coerceIn(0f, min(w, h) / 2f)
@@ -1117,15 +1119,14 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
     }
 
     /** The radius on the content layer now; none yet, so the first is always written. */
-    private var contentBlurred = -1f
+    private var contentBlurred = -1
 
     private fun pushContentBlur() {
         val r = if (morphBlur > 0f) morphBlur else contentBlur
-        if (contentBlurred >= 0f && kotlin.math.abs(r - contentBlurred) < 0.25f &&
-            (r == 0f) == (contentBlurred == 0f)) return
-        contentBlurred = r
-        content.setRenderEffect(if (r == 0f) null
-            else android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.DECAL))
+        val q = NotificationContentBlur.quantizePill(r)
+        if (q == contentBlurred) return
+        contentBlurred = q
+        content.setRenderEffect(NotificationContentBlur.cachedBlur(q))
     }
 
     /**

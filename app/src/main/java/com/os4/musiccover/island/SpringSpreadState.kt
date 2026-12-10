@@ -79,6 +79,10 @@ internal class SpringSpreadState(
 
 /** Content crosses during the flight, independent of geometry settling or glass handoff. */
 internal object SpringMorphContent {
+    /** Near home the island supplies the glass while the native rows converge on its slot. */
+    fun nativeAlpha(opacity: Float, progress: Float): Float =
+        opacity.coerceIn(0f, 1f) * MiniCardMorph.smooth(0f, 0.18f, progress)
+
     fun islandAlpha(sharpness: Float): Float = 1f - MiniCardMorph.smooth(0.15f, 0.7f, sharpness)
     fun islandBlur(sharpness: Float): Float = IslandSpringMotion.CONTENT_BLUR_PX * sharpness.coerceIn(0f, 1f)
     fun rowBlur(sharpness: Float, scale: Float): Float =

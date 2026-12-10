@@ -196,7 +196,6 @@ public final class CardTouch {
                     return sCardSwipeShared ? SWIPE_NONE : SWIPE_HELD;
                 }
                 if (!sCardScrollTarget) return SWIPE_NONE;
-                if (sCardSpringCatch) MiniPlayerRuntime.moveSpreadCollapse(ev);
                 float dx = ev.getRawX() - sCardSwipeX, dy = ev.getRawY() - sCardSwipeY;
                 float slop = android.view.ViewConfiguration.get(Main.sAppCtx).getScaledTouchSlop();
                 boolean pull;
@@ -225,7 +224,9 @@ public final class CardTouch {
                 sCardSwipeFired = true;
                 sCardTap.disarm();
                 if (sCardSwipeSpread) {
-                    if (!sCardSpringCatch && !MiniPlayerRuntime.beginSpreadCollapse(ev, sCardSwipeY)) {
+                    if (sCardSpringCatch) {
+                        MiniPlayerRuntime.moveSpreadCollapse(ev);
+                    } else if (!MiniPlayerRuntime.beginSpreadCollapse(ev, sCardSwipeY)) {
                         sCardSwipeFired = false;
                         return SWIPE_NONE;
                     }
@@ -272,7 +273,7 @@ public final class CardTouch {
                 boolean held = sCardSwipeFired && !sCardSwipeShared;
                 if (sCardSwipeFired || sCardSpringCatch) {
                     if (sCardSwipeSpread) MiniPlayerRuntime.endSpreadCollapse(ev,
-                            ev.getActionMasked() == MotionEvent.ACTION_CANCEL);
+                            !sCardSwipeFired || ev.getActionMasked() == MotionEvent.ACTION_CANCEL);
                     else MiniPlayerRuntime.dragEnd(ev,
                             ev.getActionMasked() == MotionEvent.ACTION_CANCEL);
                 }

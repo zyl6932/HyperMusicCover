@@ -87,5 +87,6 @@ internal class SpringRenderValue(private var native: Float) {
         if (current != lastWrite) native = current
         return native
     }
+    fun isWrite(current: Float): Boolean = current == lastWrite
     fun written(value: Float) { lastWrite = value }
 }

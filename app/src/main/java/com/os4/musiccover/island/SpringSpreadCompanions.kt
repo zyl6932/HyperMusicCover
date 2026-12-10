@@ -15,7 +15,15 @@ internal class SpringSpreadCompanions(
         val y = RowRenderProperty(view, "TranslationY")
         val geometry = StackRowGeometry(view)
         val state = Xp.callMethod(view, "getViewState")
-        val scale = view.javaClass.getMethod("getSuperScaleY")
+        private val cls = view.javaClass
+        val scale = findMethod(cls, "getSuperScaleY")!!
+        val extY = findMethod(cls, "getExtTranslationY")
+        private val propsUpdate = findMethod(cls, "onPropertiesUpdate")
+        private val updateScheduledField = findField(cls, "updateScheduled")
+        private val yTranslationField = findField(state.javaClass, "mYTranslation")
+        val folmes = runCatching {
+            Xp.getObjectField(Xp.getObjectField(state, "mInjector"), "folmeValueMap") as? android.util.SparseArray<*>
+        }.getOrNull()
         fun scaleY() = (scale.invoke(view) as Number).toFloat()
         fun height() = geometry.height() * scaleY()
         fun pivot() = view.top + view.pivotY * (1f - scaleY())
@@ -23,11 +31,49 @@ internal class SpringSpreadCompanions(
         var held = false
         var drawnTop = Float.NaN
 
+        fun nativeTarget(fallback: Float): Float =
+            yTranslationField?.let { runCatching { (it.get(state) as Number).toFloat() }.getOrNull() } ?: fallback
+
+        fun atHome(parentY: Float, pivot: Float, native: Float, height: Float): Boolean {
+            if (position.reachedHome(parentY + pivot + native, height)) return true
+            if (!y.isWrite() || folmes == null || folmes.size() > 0) return false
+            val scheduled = updateScheduledField?.let { runCatching { it.getBoolean(view) }.getOrNull() }
+            if (scheduled != false) return false
+            val oemExt = extY?.let { runCatching { (it.invoke(view) as? Number)?.toFloat() }.getOrNull() } ?: return false
+            return position.reachedHome(parentY + pivot + view.translationY + oemExt, height)
+        }
+
         fun restore() {
             if (!held) return
             held = false
-            runCatching { y.restore() }
+            // Recompute superTranslationY from PropertiesFrameLayout's live state rather than a stale
+            // SpringRenderValue when OEM snapped to the exact same value our last write held.
+            val m = propsUpdate
+            if (m == null || runCatching { m.invoke(view) }.isFailure) {
+                runCatching { y.restore() }
+            }
         }
+    }
+
+    private companion object {
+        private val methods = java.util.IdentityHashMap<Class<*>, HashMap<String, java.lang.reflect.Method?>>()
+        private val fields = java.util.IdentityHashMap<Class<*>, HashMap<String, java.lang.reflect.Field?>>()
+
+        private fun findMethod(cls: Class<*>, name: String): java.lang.reflect.Method? =
+            methods.getOrPut(cls) { HashMap() }.getOrPut(name) {
+                runCatching { cls.getMethod(name) }.getOrNull()
+            }
+
+        private fun findField(cls: Class<*>, name: String): java.lang.reflect.Field? =
+            fields.getOrPut(cls) { HashMap() }.getOrPut(name) {
+                var type: Class<*>? = cls
+                var found: java.lang.reflect.Field? = null
+                while (type != null && found == null) {
+                    found = runCatching { type.getDeclaredField(name).apply { isAccessible = true } }.getOrNull()
+                    type = type.superclass
+                }
+                found
+            }
     }
 
     private val xy = IntArray(2)
@@ -100,25 +146,26 @@ internal class SpringSpreadCompanions(
     private val preDraw = object : ViewTreeObserver.OnPreDrawListener {
         override fun onPreDraw(): Boolean {
             val parentY = parentY()
-            for (row in rows.toList()) {
+            var i = rows.lastIndex
+            while (i >= 0) {
+                val row = rows[i]
                 if (!row.view.isAttachedToWindow || row.view.parent !== stack || row.view.visibility == View.GONE) {
                     row.restore()
-                    rows.remove(row)
+                    rows.removeAt(i)
+                    i--
                     continue
                 }
                 runCatching {
                     val native = row.y.read()
                     val pivot = row.pivot()
                     val height = row.height()
-                    if (handingBack && row.position.reachedHome(parentY + pivot + native, height)) {
+                    if (handingBack && row.atHome(parentY, pivot, native, height)) {
                         row.restore()
-                        rows.remove(row)
+                        rows.removeAt(i)
                     } else {
                         // ViewState holds the destination, before Folme's extra rendered offset.
                         // Following that offset would add a second easing after our spring.
-                        val target = if (waitingForList) native else runCatching {
-                            (Xp.getObjectField(row.state, "mYTranslation") as Number).toFloat()
-                        }.getOrDefault(native)
+                        val target = if (waitingForList) native else row.nativeTarget(native)
                         val top = row.position.top(parentY + pivot + target, height, progress)
                         row.held = true
                         row.drawnTop = top - parentY
@@ -126,9 +173,10 @@ internal class SpringSpreadCompanions(
                     }
                 }.onFailure {
                     row.restore()
-                    rows.remove(row)
+                    rows.removeAt(i)
                     Xp.w("MCMini: spread companion released: $it")
                 }
+                i--
             }
             if (rows.isEmpty() && observing) {
                 Gen.unpreDraw(stack, this)

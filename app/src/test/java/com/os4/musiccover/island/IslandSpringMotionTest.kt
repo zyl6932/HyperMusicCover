@@ -109,4 +109,13 @@ class IslandSpringMotionTest {
         // Restore reads the latest OEM value, not the original capture or our final write.
         assertEquals(510f, y.read(510f), 0f)
     }
+
+    @Test fun isWriteIdentifiesWhenCurrentMatchesTheLastRenderWrite() {
+        val y = SpringRenderValue(767f)
+        assertFalse(y.isWrite(767f))
+        y.written(1700f)
+        assertTrue(y.isWrite(1700f))
+        assertEquals(767f, y.read(1700f), 0f)
+        assertFalse(y.isWrite(1699f))
+    }
 }

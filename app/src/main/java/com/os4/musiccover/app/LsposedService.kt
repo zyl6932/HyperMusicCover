@@ -13,6 +13,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * The app's line to LSPosed (libxposed service, API 102), bound by the framework itself through
@@ -178,4 +181,57 @@ object LsposedService {
         }
         if (inertProcesses.isNotEmpty()) Log.w("MCHotReloadApp", "inert: $inertProcesses")
     }
+
+    /** Pids already asked again by [retryReloads] in this app process: each is asked once. */
+    private val retried = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    /**
+     * Sends the installed build again to every supported process still behind it. LSPosed
+     * offers a build once, at install, and never retries a refusal (7958's package-update path
+     * logs it and moves on); SystemUI refuses every install made with the lock screen up and
+     * lit (HotReload.busy). Opening the app is the moment that refusal no longer applies, so
+     * the home page asks again here before it counts what still needs a restart.
+     *
+     * Once per pid: a process that refuses again keeps the restart card, and is not asked on
+     * every resume. An inert generation refuses for good, so it is left to the restart.
+     */
+    suspend fun retryReloads(context: Context, sysuiInert: Boolean) {
+        val service = bound.value ?: return
+        // The install that kills the app can bring its page straight back behind the lock
+        // screen, where SystemUI refuses again; asked then, the pid's one try would be spent
+        // before the user ever unlocked (2026-12-10). Wait for the next open instead.
+        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) return
+        val targets = runningTargets()?.filter {
+            it.processName in HotReloadPolicy.SUPPORTED &&
+                (it.state == HookedTarget.State.STALE || it.state == HookedTarget.State.FAILED) &&
+                it.processName !in inertProcesses &&
+                !(sysuiInert && it.processName == SYSTEMUI) &&
+                retried.add(it.pid)
+        }
+        if (targets.isNullOrEmpty()) return
+        val extras = android.os.Bundle().apply {
+            putInt(HotReloadPolicy.KEY_PROTOCOL, HotReloadPolicy.PROTOCOL)
+            putString(HotReloadPolicy.KEY_BUILD, BuildConfig.VERSION_NAME)
+        }
+        coroutineScope {
+            targets.map { target ->
+                async {
+                    val result = withTimeoutOrNull(RETRY_WAIT_MS) {
+                        suspendCancellableCoroutine { cont ->
+                            service.hotReloadModule(target, extras) { _, r ->
+                                if (cont.isActive) cont.resume(r)
+                            }
+                        }
+                    }
+                    Log.i("MCHotReloadApp", "retry ${target.processName}/${target.pid} " +
+                        "${target.state}: ${result?.status() ?: "no answer in ${RETRY_WAIT_MS}ms"}" +
+                        (result?.message()?.let { " $it" } ?: ""))
+                }
+            }.awaitAll()
+        }
+    }
+
+    /** SystemUI's retirement alone may wait 4 s for its main thread, then adopts. */
+    private const val RETRY_WAIT_MS = 8000L
 }

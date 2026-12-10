@@ -100,6 +100,7 @@ internal class SpreadMotion(
         var springLiftMotion: SpreadSpring? = null
         var springAt = 0L
         val listGesture = SpreadListGesture()
+        val waitingRows = LinkedHashSet<View>()
         var touchX = 0f
         var touchY = 0f
     }
@@ -195,10 +196,17 @@ internal class SpreadMotion(
     fun clearSpringOpening() {
         releaseSpringTail()
         cancelSpringPull(animate = false)
-        spread?.springRows?.close()
-        spread?.springRows = null
-        spread?.springCompanions?.close()
-        spread?.springCompanions = null
+        val s = spread ?: return
+        s.springRows?.close()
+        s.springRows = null
+        s.springCompanions?.close()
+        s.springCompanions = null
+        releaseWaitingRows(s)
+    }
+
+    private fun releaseWaitingRows(s: Spread) {
+        s.waitingRows.forEach(stackHost::showRow)
+        s.waitingRows.clear()
     }
 
     fun springConfigChanged() {
@@ -239,8 +247,15 @@ internal class SpreadMotion(
 
     /** Observe before either the island route or the OEM can consume a notification-list touch. */
     fun observeListTouch(event: MotionEvent) {
-        val s = spread?.takeIf { it.phase == SPREAD_OPEN && !it.springAnimating } ?: return
-        when (event.actionMasked) {
+        val s = spread ?: return
+        val action = event.actionMasked
+        // A pull can leave SPREAD_OPEN before its terminal event reaches the touch route.
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            s.listGesture.end(action == MotionEvent.ACTION_CANCEL)
+            return
+        }
+        if (s.phase != SPREAD_OPEN || s.springAnimating) return
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 // A layout change may move the list's true top; user scroll never defines it.
                 s.cardsY = NumState.listScroll() ?: s.cardsY
@@ -251,7 +266,6 @@ internal class SpreadMotion(
             MotionEvent.ACTION_MOVE -> s.listGesture.move(event.rawX - s.touchX, event.rawY - s.touchY,
                 ViewConfiguration.get(views.context).scaledTouchSlop.toFloat(),
                 MiniPlayerCollapseGesture.atListTop(NumState.scrollY(), s.cardsY.toFloat()))
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> s.listGesture.end(event.actionMasked == MotionEvent.ACTION_CANCEL)
         }
     }
 
@@ -543,6 +557,7 @@ internal class SpreadMotion(
             LockIslands.openStack(why)
             return
         }
+        com.os4.musiccover.clock.ClockRoom.clearSpringFoldClock()
         val previousCompanions = if (springAnimating) springCompanionTail else null
         if (previousCompanions != null) springCompanionTail = null
         releaseSpringTail()
@@ -680,7 +695,10 @@ internal class SpreadMotion(
                 ready = false
                 continue
             }
-            stackHost.hideRow(row)
+            if (row !in stackHost.hiddenRows) {
+                s.waitingRows += row
+                stackHost.hideRow(row)
+            }
         }
         // Laid out is not yet measured by the stack: its sample (the list's place is worked out
         // from it) counts them a layout pass later. Asked in between, the list's place left them
@@ -704,6 +722,7 @@ internal class SpreadMotion(
         val starts = s.springRows?.startBoxes().orEmpty()
         s.springRows?.close()
         s.springRows = null
+        releaseWaitingRows(s)
         if (s.springAnimating) views.clearSmallNudge()
         startSpreadMorphs(s, toCards = true)
         s.phase = SPREAD_OPENING
@@ -805,7 +824,7 @@ internal class SpreadMotion(
                 circle = small && !s.stacked,
                 holdMaterial = item.lead && !s.springAnimating,
                 springContent = s.springAnimating,
-                stackedRole = if (!s.stacked) MorphStackLayer.ROLE_NONE
+                stackedRole = if (!s.stacked && !s.springAnimating) MorphStackLayer.ROLE_NONE
                     else if (item.seat == SEAT_BIG) MorphStackLayer.ROLE_FRONT
                     else MorphStackLayer.ROLE_REAR)
             if (!m.startDragging()) {
@@ -1017,9 +1036,12 @@ internal class SpreadMotion(
             if (settled && s.springSwipe == null) {
                 if (s.springTargetOpen) finishOpen(s, NumState.position() ?: s.cardsY)
                 else {
-                    if (NumState.stopAt(s.islandsY))
+                    if (NumState.stopAt(s.islandsY)) {
+                        s.progress = 0f
+                        followClock(s, force = true)
+                        com.os4.musiccover.clock.ClockRoom.rememberSpringFoldClock()
                         endSpread(folded = true, why = "spring folded")
-                    else finishOpen(s, NumState.position() ?: s.cardsY)
+                    } else finishOpen(s, NumState.position() ?: s.cardsY)
                 }
             }
             return
@@ -1135,8 +1157,8 @@ internal class SpreadMotion(
      * its size would stand wherever that left it. ClockRoom.roomForRows answers with this
      * spread's progress (spreadClockProgress).
      */
-    private fun followClock(s: Spread) {
-        if (!s.clockP.isNaN() && kotlin.math.abs(s.progress - s.clockP) < CLOCK_FOLLOW_STEP) return
+    private fun followClock(s: Spread, force: Boolean = false) {
+        if (!force && !s.clockP.isNaN() && kotlin.math.abs(s.progress - s.clockP) < CLOCK_FOLLOW_STEP) return
         s.clockP = s.progress
         com.os4.musiccover.clock.ClockRoom.reassertClockRoom()
     }
@@ -1150,8 +1172,16 @@ internal class SpreadMotion(
     fun spreadClockProgress(): Float? = spread
         ?.takeIf { it.phase == SPREAD_OPENING || it.phase == SPREAD_CLOSING }?.progress?.coerceIn(0f, 1f)
 
+    /** The OEM still publishes notification positions while it takes back the folded rows. */
+    fun springClockClosing(): Boolean =
+        spread?.let { it.springAnimating && it.phase == SPREAD_CLOSING } == true ||
+            springTail != null || springCompanionTail != null
+
     /** The spread is open as the list: what the stack tells the clock now is the list's place. */
     fun spreadListShown(): Boolean = spread?.phase == SPREAD_OPEN
+
+    fun listGestureBlocksFold(): Boolean =
+        spread?.let { it.phase == SPREAD_OPEN && it.listGesture.blocksOemFold } == true
 
     /** For NumState's hands-up: the row spread out is being pulled home. */
     fun spreadFolding(): Boolean {
@@ -1322,12 +1352,15 @@ internal class SpreadMotion(
         // spread went home 10ms after it had opened (three super islands, the user, 2026-11-10).
         // Not read asleep or in the wake's window above, so the one before the doze stays the base.
         val inNumber = NumState.inNumber
-        val folded = s.lastInNumber == false && inNumber == true
-        s.lastInNumber = inNumber
-        val atTop = MiniPlayerCollapseGesture.atListTop(NumState.scrollY(), s.cardsY.toFloat())
-        val pullHome = s.listGesture.canFold && atTop && listPulled() &&
-            toward > views.dp(SPREAD_PULL_DP)
-        if (s.listGesture.canFold && folded || pullHome) {
+        s.listGesture.releaseIfIdle(NumState::busy)
+        val blocksFold = s.listGesture.blocksOemFold
+        val folded = s.lastInNumber == false && inNumber == true && !blocksFold
+        // If SystemUI really folded during a scroll, reconcile once that gesture settles.
+        if (!blocksFold || inNumber == false) s.lastInNumber = inNumber
+        val pullHome = s.listGesture.canFold &&
+            MiniPlayerCollapseGesture.atListTop(NumState.scrollY(), s.cardsY.toFloat()) &&
+            listPulled() && toward > views.dp(SPREAD_PULL_DP)
+        if (folded || pullHome) {
             if (springEnabled()) {
                 // A pull begun in a gap between cards can still be the OEM's touch route.
                 // Hold the list layout while the same spring path takes every row home.

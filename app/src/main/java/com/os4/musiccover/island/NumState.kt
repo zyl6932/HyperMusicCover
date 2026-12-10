@@ -106,11 +106,10 @@ internal object NumState {
         // CardTouch sends the OEM a CANCEL when it catches a moving row. The live springs
         // own the fold now; this legacy hands-up override must not fold their layout early.
         if (MiniPlayerRuntime.springSpreadMoving()) return null
-        // An open long list may stop at STACK during ordinary scrolling. Only the spread's
-        // explicit downward gesture owns its collapse, never this legacy pile-to-NUMBER rule.
-        if (MiniPlayerRuntime.spreadListShown()) return null
         val event = (Xp.getObjectField(info, "stackShowEvent") as? Enum<*>)?.name
         if (event != "HANDS_UP" || Xp.getObjectField(info, "isNumberState") == true) return null
+        // Ordinary scrolling can settle at STACK without folding into the islands.
+        if (MiniPlayerRuntime.listGestureBlocksFold()) return null
         if ((Xp.getObjectField(info, "normalNotifCount") as Number).toInt() <= 0) return null
         val factory = Xp.getObjectField(Xp.getObjectField(model, "\$\$delegate_0"), "strategyFactory")
         fun strategy(name: String) = Xp.callMethod(Xp.getObjectField(factory, name), "get")

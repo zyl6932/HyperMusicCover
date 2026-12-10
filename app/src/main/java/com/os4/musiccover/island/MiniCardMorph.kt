@@ -142,9 +142,15 @@ internal class MiniCardMorph(
     private var clipW = 0f
     private var clipH = 0f
     private var clipR = 0f
+    private var lastClipW = -1f
+    private var lastClipH = -1f
+    private var lastClipR = -1f
+    private val originXY = FloatArray(2)
+    private val nativeOverlap = if (springContent) NotificationOverlapClip() else null
     private val clipOutline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
-            outline.setRoundRect(0, 0, clipW.roundToInt(), clipH.roundToInt(), clipR)
+            if (nativeOverlap?.apply(outline, clipW, 0f, clipH, clipR) != true)
+                outline.setRoundRect(0, 0, clipW.roundToInt(), clipH.roundToInt(), clipR)
         }
     }
     private var running = false
@@ -231,7 +237,8 @@ internal class MiniCardMorph(
             }.getOrNull() ?: return false
         }
         mini.beginMorph()
-        stackLayer = MorphStackLayer.forRow(mini, header)?.also { it.setStackedRole(stackedRole) }
+        stackLayer = MorphStackLayer.forRow(mini, header,
+            if (nativeRow != null) ::setNativeOverlap else null)?.also { it.setStackedRole(stackedRole) }
         running = true
         startedAt = SystemClock.uptimeMillis()
         // Leaving the row for the pill: the row stands where it is for a moment, its own glass
@@ -613,9 +620,19 @@ internal class MiniCardMorph(
         clipR = radius / s
         // Still leaving, not cut: the row is whole where it stands.
         if (lift >= 1f) {
-            if (header.outlineProvider !== clipOutline) header.outlineProvider = clipOutline
-            if (!header.clipToOutline) header.clipToOutline = true
-            header.invalidateOutline()
+            val replaced = header.outlineProvider !== clipOutline
+            val unclipped = !header.clipToOutline
+            if (replaced) header.outlineProvider = clipOutline
+            if (unclipped) header.clipToOutline = true
+            if (replaced || unclipped ||
+                kotlin.math.abs(clipW - lastClipW) >= 0.5f ||
+                kotlin.math.abs(clipH - lastClipH) >= 0.5f ||
+                kotlin.math.abs(clipR - lastClipR) >= 0.5f) {
+                lastClipW = clipW
+                lastClipH = clipH
+                lastClipR = clipR
+                header.invalidateOutline()
+            }
         }
         updateStackClipping(box, s)
         // Left by a cross-over, the row is gone for the rest of the way: the pill carries it.
@@ -842,6 +859,10 @@ internal class MiniCardMorph(
         mini.endMorph()
     }
 
+    private fun setNativeOverlap(frame: CoverMorphMotion.Box?, covers: List<StackOcclusion.Shape>) {
+        if (nativeOverlap?.update(frame, covers) == true) header.invalidateOutline()
+    }
+
     /** Keep OEM bottom clipping when replacing its stacking outline for the morph. */
     private fun updateStackClipping(box: CoverMorphMotion.Box? = boxDrawn, scale: Float = placedScale) {
         if (box == null || scale <= 0f || placedBox == null) return
@@ -891,16 +912,15 @@ internal class MiniCardMorph(
      * laid out 3265px tall, children and all, and the morph flew to a card taller than the
      * screen (2026-09-26). Anything else - the media card - is its own height.
      */
-    private fun drawnHeight(): Float = runCatching {
-        (Xp.callMethod(header, "getActualHeight") as Number).toFloat()
-    }.getOrNull()?.takeIf { it > 0f && it <= header.height } ?: header.height.toFloat()
+    private fun drawnHeight(): Float = stackGeometry.height()
 
     /** The card's slot on screen: its parent's origin, less any scroll, plus left and top. */
     private fun headerOrigin(): FloatArray? {
         val parent = header.parent as? View ?: return null
         parent.getLocationOnScreen(xy)
-        return floatArrayOf(xy[0] - parent.scrollX + header.left.toFloat(),
-            xy[1] - parent.scrollY + header.top.toFloat())
+        originXY[0] = xy[0] - parent.scrollX + header.left.toFloat()
+        originXY[1] = xy[1] - parent.scrollY + header.top.toFloat()
+        return originXY
     }
 
     /**
@@ -913,7 +933,7 @@ internal class MiniCardMorph(
         nativeRow?.let {
             placedBox = box
             placedScale = s
-            it.place(box, s, springOpacity)
+            it.place(box, s, SpringMorphContent.nativeAlpha(springOpacity, motion.value))
             return
         }
         val origin = headerOrigin() ?: return

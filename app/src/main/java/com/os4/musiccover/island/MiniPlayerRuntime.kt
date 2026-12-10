@@ -1922,6 +1922,8 @@ object MiniPlayerRuntime {
 
     @JvmStatic fun springSpreadMoving(): Boolean = live().any { it.springSpreadMoving() }
 
+    @JvmStatic fun springClockClosing(): Boolean = live().any { it.springClockClosing() }
+
     private var spreadCollapseOwner: MiniPlayerController? = null
     private var spreadCollapseTracker: VelocityTracker? = null
 
@@ -1941,10 +1943,12 @@ object MiniPlayerRuntime {
 
     @JvmStatic fun endSpreadCollapse(ev: MotionEvent, cancelled: Boolean) {
         val tracker = spreadCollapseTracker
-        tracker?.addMovement(ev)
-        tracker?.computeCurrentVelocity(1000)
-        spreadCollapseOwner?.moveSpreadCollapse(ev.rawY)
-        spreadCollapseOwner?.endSpreadCollapse(tracker?.yVelocity ?: 0f, cancelled)
+        if (!cancelled) {
+            tracker?.addMovement(ev)
+            tracker?.computeCurrentVelocity(1000)
+            spreadCollapseOwner?.moveSpreadCollapse(ev.rawY)
+        }
+        spreadCollapseOwner?.endSpreadCollapse(if (cancelled) 0f else tracker?.yVelocity ?: 0f, cancelled)
         tracker?.recycle()
         spreadCollapseTracker = null
         spreadCollapseOwner = null
@@ -1982,6 +1986,8 @@ object MiniPlayerRuntime {
 
     /** A spread stands open as the lock screen's list. */
     @JvmStatic fun spreadListShown(): Boolean = live().any { it.spreadListShown() }
+
+    fun listGestureBlocksFold(): Boolean = live().any { it.listGestureBlocksFold() }
 
     /**
      * The top of visible stack content, MAX_VALUE with no visible rows, or NaN when unavailable.

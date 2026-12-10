@@ -136,4 +136,19 @@ class SpringSpreadPlanTest {
         assertEquals(radius, SpringSpreadPlan.cornerRadius(width, height, radius, pose.position.value), 0f)
     }
 
+    @Test fun foldedSpringRowsStayBehindTheLeadCapsuleThroughClosingAndBounce() {
+        val pill = Box(36f, 2350f, 1128f, 162f)
+        val folded = SpringSpreadPlan.foldedBox(pill, 1116f, 216f)!!
+        val leadShape = StackOcclusion.Shape(pill, 81f)
+        val foldedShape = StackOcclusion.Shape(folded, 81f)
+        for (p in listOf(-0.02f, 0f, 0.03f, 0.2f)) {
+            val leadZ = StackOcclusion.morphZ(0f, 2f, p)
+            val lead = StackOcclusion.Row("lead", leadZ, index = 2, shape = leadShape, visible = true)
+            val laterRow = StackOcclusion.Row("row3", 0f, index = 3, shape = foldedShape, visible = true)
+            val ranked = listOf(lead, laterRow)
+            assertTrue(StackOcclusion.covers(lead, ranked).isEmpty())
+            assertEquals(listOf(leadShape), StackOcclusion.covers(laterRow, ranked))
+        }
+    }
+
 }

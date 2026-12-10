@@ -122,4 +122,21 @@ class StackOcclusionTest {
         val rearHome = rearMorph.copy(z = StackOcclusion.morphZ(rearMorph.z, 1f, 0f))
         assertEquals(listOf(frontHome.shape), StackOcclusion.covers(rearHome, listOf(ordinary, frontHome, rearHome)))
     }
+
+    @Test fun coversIntoShortCircuitsWhenAnySingleShapeEnclosesTheTarget() {
+        val outer = StackOcclusion.Row("lead", 2f, 2,
+            StackOcclusion.Shape(Box(36f, 2350f, 1128f, 162f), 81f), visible = true)
+        val inner = StackOcclusion.Row("folded", 0f, 3,
+            StackOcclusion.Shape(Box(181.5f, 2350f, 837f, 162f), 81f), visible = true)
+        val extra = StackOcclusion.Row("extra", 0f, 4,
+            StackOcclusion.Shape(Box(181.5f, 2350f, 837f, 162f), 81f), visible = true)
+        val out = ArrayList<StackOcclusion.Shape>()
+        assertTrue(StackOcclusion.coversInto(inner, listOf(outer, inner, extra), out))
+        assertEquals(listOf(outer.shape), out)
+
+        val partial = StackOcclusion.Row("partial", 0f, 5,
+            StackOcclusion.Shape(Box(36f, 2280f, 1116f, 200f), 40f), visible = true)
+        assertFalse(StackOcclusion.coversInto(partial, listOf(outer, partial), out))
+        assertEquals(listOf(outer.shape), out)
+    }
 }

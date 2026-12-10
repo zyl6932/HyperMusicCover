@@ -1363,9 +1363,9 @@ public class Main extends XposedModule {
         // broken, but because nobody was driving it.
         //
         // `time_group` is the test for which of the two this is, because it is all_in_one's own
-        // id and all_in_one is the only family that reaches setNotifY. Where it is present this
-        // hook does nothing but what it always did: the coercion stays inside setNotifY, where
-        // the OEM's spring reads it back, and moving it out here was measured to change what
+        // id and all_in_one is the only family that reaches setNotifY. Where it is present
+        // the Y coercion stays inside setNotifY, where the OEM's spring reads it back.
+        // Moving it out here was measured to change what
         // ClockBaseAnimation's own "has this y changed" early-out compares against - which
         // parked the OEM's font animation and rendered the clock at the wrong size.
         //
@@ -1378,12 +1378,17 @@ public class Main extends XposedModule {
                 // Anyone calling this is by definition the live instance.
                 sContainer = (View) chain.getThisObject();
                 if (ClockViews.findClockView(sContainer, "time_group") != null) {
-                    // The all_in_one family, which this hook does not act on - and the only
-                    // place a probe could see that the channel was used at all. `getArgs`
-                    // allocates, and this runs every frame: taken only while a run is armed.
+                    // During a spring fold the supplied position is already an animation
+                    // frame. Folme must apply it directly, including the OEM's handoff frames.
+                    float requested = (Float) chain.getArgs().get(0);
+                    if (ClockRoom.useDirectSpringClockFrame(requested)) {
+                        Object[] args = chain.getArgs().toArray();
+                        args[1] = true;
+                        ClockMove.noteState(requested, args[1], requested);
+                        return chain.proceed(args);
+                    }
                     if (ClockMove.on()) {
-                        Object[] a = chain.getArgs().toArray();
-                        ClockMove.noteState((Float) a[0], a[1], (Float) a[0]);
+                        ClockMove.noteState(requested, chain.getArgs().get(1), requested);
                     }
                     return chain.proceed();
                 }

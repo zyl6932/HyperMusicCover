@@ -79,6 +79,29 @@ class MiniPlayerCollapseGestureTest {
         assertTrue(fallback.canFold)
     }
 
+    @Test fun aSettledTapDoesNotSuppressTheNextOemFold() {
+        val fallback = SpreadListGesture()
+        fallback.down(true)
+        fallback.releaseIfIdle { false }
+        assertTrue(fallback.blocksOemFold)
+
+        fallback.end(cancelled = false)
+        assertFalse(fallback.blocksOemFold)
+    }
+
+    @Test fun aReleasedScrollBlocksOemFoldUntilTheStackSettles() {
+        val fallback = SpreadListGesture()
+        fallback.down(false)
+        fallback.move(0f, 300f, 10f, true)
+        fallback.end(cancelled = false)
+
+        fallback.releaseIfIdle { true }
+        assertTrue(fallback.blocksOemFold)
+        assertFalse(fallback.canFold)
+        fallback.releaseIfIdle { false }
+        assertFalse(fallback.blocksOemFold)
+    }
+
     @Test fun anUpwardReadGestureInAGapDoesNotFoldWhenItReverses() {
         val fallback = SpreadListGesture()
         fallback.down(true)

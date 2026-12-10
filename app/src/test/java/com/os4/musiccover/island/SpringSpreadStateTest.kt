@@ -84,6 +84,13 @@ class SpringSpreadStateTest {
         assertTrue(pose.atRest())
     }
 
+    @Test fun residualOpacityDoesNotLeaveNativeGlassOnTheFoldedCapsule() {
+        assertEquals(0f, SpringMorphContent.nativeAlpha(0.45f, 0f), 0f)
+        assertEquals(0f, SpringMorphContent.nativeAlpha(0.45f, -0.01f), 0f)
+        assertEquals(0.225f, SpringMorphContent.nativeAlpha(0.45f, 0.09f), 0.0001f)
+        assertEquals(0.45f, SpringMorphContent.nativeAlpha(0.45f, 0.3f), 0f)
+    }
+
     @Test fun closingUsesTheReverseLevelOrderFromTheDex() {
         assertEquals(0.45f, IslandSpringMotion.response(0, 7, opening = false), 0.0001f)
         assertEquals(0.35f, IslandSpringMotion.response(6, 7, opening = false), 0.0001f)
@@ -129,5 +136,17 @@ class SpringSpreadStateTest {
         assertEquals(1f, SpringMorphContent.islandAlpha(pose.sharpness.value), 0f)
         assertEquals(0f, SpringMorphContent.islandBlur(pose.sharpness.value), 0f)
         assertEquals(70f, SpringMorphContent.rowBlur(pose.sharpness.value, 0.5f) * 0.5f, 0f)
+    }
+
+    @Test fun contentBlurQuantizesContinuousRadiiIntoSharedDiscreteSteps() {
+        assertEquals(0, NotificationContentBlur.quantize(0f))
+        assertEquals(0, NotificationContentBlur.quantize(3f))
+        assertEquals(6, NotificationContentBlur.quantize(4f))
+        assertEquals(16, NotificationContentBlur.quantize(19.3f))
+        assertEquals(NotificationContentBlur.quantize(68f), NotificationContentBlur.quantize(71f))
+        assertEquals(56, NotificationContentBlur.quantize(140f))
+        assertEquals(0, NotificationContentBlur.quantizePill(0.4f))
+        assertEquals(1, NotificationContentBlur.quantizePill(0.6f))
+        assertEquals(6, NotificationContentBlur.quantizePill(6.1f))
     }
 }

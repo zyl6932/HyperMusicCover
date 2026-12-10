@@ -48,34 +48,47 @@ internal class MiniPlayerCollapseGesture {
 /** The OEM fallback must respect the same whole-gesture ownership as CardTouch, including gaps. */
 internal class SpreadListGesture {
     private val classifier = MiniPlayerCollapseGesture()
-    private var observed = false
-    private var pulling = false
-    var canFold: Boolean = true
+    private var fingerDown = false
+    private var tracking = false
+    private var claimed = false
+    private var moved = false
+    var canFold: Boolean = false
         private set
+    val blocksOemFold: Boolean get() = tracking && !canFold
 
     fun down(atTop: Boolean) {
-        observed = true
-        pulling = false
+        fingerDown = true
+        tracking = true
+        claimed = false
+        moved = false
         canFold = false
         classifier.start(atTop)
     }
 
     fun move(dx: Float, dy: Float, slop: Float, atTop: Boolean) {
-        if (!observed || pulling) return
-        pulling = classifier.move(dx, dy, slop, atTop)
-        canFold = pulling
+        if (!fingerDown || claimed || canFold) return
+        moved = moved || abs(dx) > slop || abs(dy) > slop
+        canFold = classifier.move(dx, dy, slop, atTop)
     }
 
     fun end(cancelled: Boolean) {
+        fingerDown = false
         if (cancelled) canFold = false
-        // Keep ownership through the OEM's fling/hands-up callback, until the next DOWN.
+        // A tap has no scroll or fling to carry past UP.
+        tracking = tracking && (moved || claimed)
         classifier.reset()
     }
 
+    fun releaseIfIdle(oemMoving: () -> Boolean) {
+        if (tracking && !fingerDown && !oemMoving()) {
+            tracking = false
+            canFold = false
+        }
+    }
+
     fun claim() {
-        // CardTouch now makes the direction decision. A residual OEM overscroll must not
-        // turn a cancelled/short pull into a second fold through watchOpen's fallback.
-        observed = false
+        // CardTouch owns the decision from here, including any residual OEM overscroll.
+        claimed = true
         canFold = false
         classifier.reset()
     }
