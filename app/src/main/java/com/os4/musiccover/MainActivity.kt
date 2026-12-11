@@ -502,10 +502,9 @@ private fun MainScreen(
     // where recording with blur off was a second render nobody read.
     val os4 = LocalOs4Ui.current
     val backdropActive = isBlurEnabled || os4
-    val backdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    // rc06 dropped rememberLayerBackdrop's onDraw; a solid fill before the content is now
+    // backgroundColor, which records the same drawRect(surface) + drawContent in one pass.
+    val backdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
     val navBarMode = if (!isFloatingNavbar) 0 else if (!isLiquidGlass) 1 else 2
 
     fun goToPage(index: Int) {

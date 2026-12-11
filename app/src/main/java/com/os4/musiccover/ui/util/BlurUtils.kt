@@ -72,10 +72,9 @@ object TopBarBlurConfig {
 fun rememberBlurBackdrop(): LayerBackdrop? {
     if (!isRuntimeShaderSupported() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
     val surfaceColor = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    // rc06 dropped rememberLayerBackdrop's onDraw; backgroundColor paints the same fill under
+    // the captured content.
+    return rememberLayerBackdrop(backgroundColor = surfaceColor)
 }
 
 @Composable
