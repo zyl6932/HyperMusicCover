@@ -1,16 +1,12 @@
 package com.os4.musiccover.app
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Spring
@@ -67,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -136,35 +133,7 @@ import com.os4.musiccover.ui.util.AppDialogButtonRole
  * miuix itself has no list editing. Long-press drag to reorder is its DraggableManagedList, the
  * delete pill, its confirmation and the add button its miuix MiuixManagedPackagesWidget, the
  * picker its MiuixApplyPage.
- *
- * See [CoverActivity] for why this is an Activity rather than a page inside the features tab.
  */
-class FpQuickActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.wrapContext(newBase, LocaleHelper.getSavedLanguage(newBase)))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val settings = AppSettings.load(this)
-        val theme = runCatching { ColorSchemeMode.valueOf(settings.themeMode) }
-            .getOrDefault(ColorSchemeMode.System)
-        setContent {
-            AppTheme(themeMode = theme, useOs4Ui = settings.useOs4Ui, cardGlass = settings.cardGlass) { FpQuickPage(settings.isBlurEnabled, resumes, ::finish) }
-        }
-    }
-
-    // See CoverActivity: asked again each time the screen comes back to the front.
-    private var resumes by mutableIntStateOf(0)
-    private var resumedOnce = false
-
-    override fun onResume() {
-        super.onResume()
-        if (resumedOnce) resumes++ else resumedOnce = true
-    }
-}
 
 /** The honeycomb's room: FingerprintQuick.MAX_ITEMS. */
 private const val MAX_ITEMS = 37
@@ -279,13 +248,22 @@ private val CELLS: List<FloatArray> = buildList {
 private enum class AddDialog { NONE, TYPE, NATIVE, URL, ACTION, FULL, RESET, SLOT }
 
 @Composable
-private fun FpQuickPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
+internal fun FpQuickPage(
+    blur: Boolean,
+    refreshKey: Int,
+    onBack: () -> Unit,
+    onPickApp: (Boolean) -> Unit,
+    pickedEntry: JSONObject?,
+    onPickedEntry: () -> Unit,
+) {
     val context = LocalContext.current
     var module by remember { mutableStateOf(ModuleBridge.State()) }
     var asked by remember { mutableStateOf(false) }
     var config by remember { mutableStateOf(FpConfig(false, DEFAULT_TOTAL, false, null)) }
     // The place an add is for: one tapped in the layout, or null for the first open one.
-    var target by remember { mutableStateOf<Int?>(null) }
+    // Saveable because the shortcut picker is two routes up and NavDisplay culls the page under
+    // the top two: without this the slot would be forgotten while the picker is open.
+    var target by rememberSaveable { mutableStateOf<Int?>(null) }
     // The slider's position while dragging; sent when the finger lifts.
     var dragTotal by remember { mutableFloatStateOf(-1f) }
     var dialog by remember { mutableStateOf(AddDialog.NONE) }
@@ -314,10 +292,16 @@ private fun FpQuickPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
         target = null
     }
 
-    // The pickers are screens of their own (FpPickActivity) and answer with the item to add.
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        r.data?.getStringExtra(EXTRA_ENTRY)?.takeIf { r.resultCode == Activity.RESULT_OK }
-            ?.let { runCatching { JSONObject(it) }.getOrNull() }?.let(::add)
+    // The pickers are routes over this page now (AppNavHost) and answer with the item to add.
+    // Wait for the page's own query: if the shortcut picker culled this page, it is rebuilt on
+    // the way back, and adding before `asked` would write into a default config the query is
+    // about to replace.
+    LaunchedEffect(pickedEntry, asked) {
+        if (!asked) return@LaunchedEffect
+        pickedEntry?.let {
+            add(it)
+            onPickedEntry()
+        }
     }
 
     val usable = module.alive && module.fpQuickOk
@@ -387,7 +371,7 @@ private fun FpQuickPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
             AddDialogs(dialog, config.filled.map { it.second },
                 onDismiss = { dialog = AddDialog.NONE },
                 onPick = { dialog = it },
-                onApp = { pick.launch(FpAppPickActivity.intent(context, it)) }, onAdd = { add(it) },
+                onApp = { onPickApp(it) }, onAdd = { add(it) },
                 onReset = { save(config.copy(items = null)) })
 
             // A place that holds something: change what is there, or open it again.

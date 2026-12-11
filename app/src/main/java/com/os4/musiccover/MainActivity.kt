@@ -47,6 +47,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.os4.musiccover.ui.component.PagerNavigationSpringSpec
 import com.os4.musiccover.ui.component.liquid.IosLiquidGlassNavigationBar
+import com.os4.musiccover.ui.nav.AppNavHost
+import com.os4.musiccover.ui.nav.Route
 import com.os4.musiccover.updater.UpdateCheck
 import com.os4.musiccover.ui.screen.home.HomePageView
 import com.os4.musiccover.ui.screen.settings.SettingsPageView
@@ -203,6 +205,7 @@ class MainActivity : ComponentActivity() {
             var isLiquidGlass by remember(settingsEpoch) { mutableStateOf(settings.isLiquidGlass) }
             var isBlurEnabled by remember(settingsEpoch) { mutableStateOf(settings.isBlurEnabled) }
             var useOs4Ui by remember(settingsEpoch) { mutableStateOf(settings.useOs4Ui) }
+            var cardGlass by remember(settingsEpoch) { mutableStateOf(settings.cardGlass) }
             var welcomeShown by remember(settingsEpoch) { mutableStateOf(settings.welcomeShown) }
             // Read once, not keyed on the epoch: a trip to Settings must not bring the page back
             // by itself - only its own entry does that.
@@ -223,14 +226,14 @@ class MainActivity : ComponentActivity() {
                         isLiquidGlass = isLiquidGlass,
                         isBlurEnabled = isBlurEnabled,
                         useOs4Ui = useOs4Ui,
-                        cardGlass = settings.cardGlass,
+                        cardGlass = cardGlass,
                         language = LocaleHelper.getSavedLanguage(this@MainActivity).code,
                         welcomeShown = welcomeShown,
                     )
                 )
             }
 
-            AppTheme(themeMode = themeMode, useOs4Ui = useOs4Ui, cardGlass = settings.cardGlass) {
+            AppTheme(themeMode = themeMode, useOs4Ui = useOs4Ui, cardGlass = cardGlass) {
                 // What the pages actually draw on. Recording it here is what lets the next cold
                 // start paint the same colour before Compose exists - including the Monet modes
                 // and a theme forced against the system's.
@@ -246,16 +249,20 @@ class MainActivity : ComponentActivity() {
                     UpdateCheck.refresh(this@MainActivity)
                 }
                 Box(Modifier.fillMaxSize()) {
-                    MainScreen(
+                    AppNavHost(
                         themeMode = themeMode,
+                        cardGlass = cardGlass,
                         isFloatingNavbar = isFloatingNavbar,
                         isLiquidGlass = isLiquidGlass,
                         isBlurEnabled = isBlurEnabled,
-                        resumeKey = settingsEpoch,
+                        useOs4Ui = useOs4Ui,
+                        settingsEpoch = settingsEpoch,
                         onThemeModeChange = { themeMode = it; persistState() },
+                        onCardGlassChange = { cardGlass = it; persistState() },
                         onFloatingNavbarChange = { isFloatingNavbar = it; persistState() },
                         onLiquidGlassChange = { isLiquidGlass = it; persistState() },
                         onBlurEnabledChange = { isBlurEnabled = it; persistState() },
+                        onUseOs4UiChange = { useOs4Ui = it; persistState() },
                         onShowWelcome = {
                             welcomeFromSplash = false
                             showWelcome = true
@@ -432,12 +439,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MainScreen(
+internal fun MainScreen(
     themeMode: ColorSchemeMode,
     isFloatingNavbar: Boolean,
     isLiquidGlass: Boolean,
     isBlurEnabled: Boolean,
     resumeKey: Int,
+    backEnabled: Boolean,
+    onNavigate: (Route) -> Unit,
     onThemeModeChange: (ColorSchemeMode) -> Unit,
     onFloatingNavbarChange: (Boolean) -> Unit,
     onLiquidGlassChange: (Boolean) -> Unit,
@@ -488,7 +497,11 @@ private fun MainScreen(
      * otherwise every page is unskippable and the split buys nothing.
      */
     val onHomePage = remember { derivedStateOf { pagerState.currentPage == 0 } }
-    val isHomeCurrent: () -> Boolean = remember(onHomePage) { { onHomePage.value } }
+    // A route over the pager means the home page is not on screen even though its pager page is
+    // still the current one: the page's own effects (and its background shader) key off this.
+    val isHomeCurrent: () -> Boolean = remember(onHomePage, backEnabled) {
+        { backEnabled && onHomePage.value }
+    }
 
     LaunchedEffect(pagerState.currentPage) {
         if (!isNavigating && selectedIndex != pagerState.currentPage) {
@@ -548,7 +561,10 @@ private fun MainScreen(
     // only off the first page, so on the first one the system handles it as usual. Going through
     // goToPage rather than the pager directly means back and tapping the tab are the same
     // action, down to the refresh the pages do when they come to the front.
-    BackHandler(enabled = selectedIndex != 0) { goToPage(0) }
+    //
+    // Off while a route sits over the pager: that route owns back, and this handler is still
+    // composed underneath it.
+    BackHandler(enabled = backEnabled && selectedIndex != 0) { goToPage(0) }
 
     Scaffold(
         bottomBar = {
@@ -593,12 +609,14 @@ private fun MainScreen(
                             isCurrent = isHomeCurrent,
                             resumeKey = resumeKey,
                             extraBottomPadding = navBarHeight,
+                            onNavigate = onNavigate,
                         )
 
                         1 -> SettingsPageView(
                             isBlurEnabled = isBlurEnabled,
                             extraBottomPadding = navBarHeight,
                             onShowWelcome = onShowWelcome,
+                            onNavigate = onNavigate,
                         )
                     }
                 }

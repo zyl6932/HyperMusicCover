@@ -110,8 +110,10 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        // miuix-nav (the in-window navigation host) is built for JVM 21, and its entry DSL is
+        // inline: a 17-target compile cannot inline that bytecode.
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     buildFeatures {
@@ -172,6 +174,7 @@ dependencies {
     implementation(libs.miuix.ui)
     implementation(libs.miuix.material)
     implementation(libs.miuix.blur)
+    implementation(libs.miuix.nav)
     implementation(libs.miuix.glass)
     implementation(libs.miuix.preference)
     implementation(libs.miuix.icons.symbol)
@@ -196,4 +199,11 @@ dependencies {
     testImplementation("io.github.libxposed:api:102.0.0")
     // The real org.json for the JVM tests: android.jar's is a stub (AmapTransitCardTest).
     testImplementation("org.json:json:20231013")
+}
+
+kotlin {
+    compilerOptions {
+        // See compileOptions: miuix-nav's inline entry DSL is JVM 21 bytecode.
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
 }

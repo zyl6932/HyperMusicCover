@@ -32,8 +32,8 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
  * settings page a row appeared or vanished underneath the finger that opened the dropdown above
  * it. Here the dropdown is the last thing that moves.
  *
- * Nothing is read or saved here: the values arrive from the screen that hosts this
- * ([ThemeActivity]), which owns them because it owns the theme this page is drawn in.
+ * Nothing is read or saved here: the values arrive from [com.os4.musiccover.MainActivity], the
+ * composition that owns the theme this page is drawn in.
  */
 @Composable
 fun ThemePageView(

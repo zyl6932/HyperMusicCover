@@ -51,39 +51,10 @@ import com.os4.musiccover.ui.util.AppDialogButtonRole
 
 /**
  * 高德's bus and subway trip - its island (AmapTransitIsland) and its lock screen page
- * (AmapTransitScene) - as a screen of its own, with the one switch for both.
- *
- * See [CoverActivity] for why this is an Activity rather than a page inside the features tab.
+ * (AmapTransitScene) - as one route of the app's navigation stack.
  */
-class TransitActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.wrapContext(newBase, LocaleHelper.getSavedLanguage(newBase)))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val settings = AppSettings.load(this)
-        val theme = runCatching { ColorSchemeMode.valueOf(settings.themeMode) }
-            .getOrDefault(ColorSchemeMode.System)
-        setContent {
-            AppTheme(themeMode = theme, useOs4Ui = settings.useOs4Ui, cardGlass = settings.cardGlass) { TransitPage(settings.isBlurEnabled, resumes, ::finish) }
-        }
-    }
-
-    // See CoverActivity: asked again each time the screen comes back to the front.
-    private var resumes by mutableIntStateOf(0)
-    private var resumedOnce = false
-
-    override fun onResume() {
-        super.onResume()
-        if (resumedOnce) resumes++ else resumedOnce = true
-    }
-}
-
 @Composable
-private fun TransitPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
+internal fun TransitPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
     val context = LocalContext.current
     // The app's copy first once it is the source (stage 5.3); see FeaturesPage.
     var module by remember { mutableStateOf(ModuleBridge.initialState()) }

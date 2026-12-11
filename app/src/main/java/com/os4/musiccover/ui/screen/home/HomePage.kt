@@ -11,7 +11,6 @@ import com.os4.musiccover.ui.util.nextCard
 import com.os4.musiccover.ui.util.AppCard
 import com.os4.musiccover.ui.util.firstCard
 import android.annotation.SuppressLint
-import android.content.Intent
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
@@ -54,17 +53,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.os4.musiccover.BuildConfig
-import com.os4.musiccover.app.CoverActivity
-import com.os4.musiccover.app.FpQuickActivity
 import com.os4.musiccover.app.LsposedService
-import com.os4.musiccover.app.MiniPlayerActivity
-import com.os4.musiccover.app.ShadeActivity
-import com.os4.musiccover.app.TransitActivity
 import com.os4.musiccover.app.ModuleBridge
 import com.os4.musiccover.app.SettingsStore
 import com.os4.musiccover.R
 import com.os4.musiccover.ui.component.DropdownItem
 import com.os4.musiccover.ui.component.MenuPopupDefaults
+import com.os4.musiccover.ui.nav.Route
 import com.os4.musiccover.ui.util.PageScaffold
 import com.os4.musiccover.ui.util.isInDarkTheme
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +108,7 @@ fun HomePageView(
     isCurrent: () -> Boolean,
     resumeKey: Int = 0,
     extraBottomPadding: Dp = 0.dp,
+    onNavigate: (Route) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -493,41 +489,31 @@ fun HomePageView(
                     ArrowPreference(
                         title = stringResource(R.string.features_mini_title),
                         summary = stringResource(R.string.features_mini_summary),
-                        onClick = {
-                            context.startActivity(Intent(context, MiniPlayerActivity::class.java))
-                        },
+                        onClick = { onNavigate(Route.MiniPlayer) },
                     )
                     ArrowPreference(
                         title = stringResource(R.string.features_cover_title),
                         summary = stringResource(R.string.features_cover_summary),
-                        onClick = {
-                            context.startActivity(Intent(context, CoverActivity::class.java))
-                        },
+                        onClick = { onNavigate(Route.Cover) },
                     )
                     ArrowPreference(
                         title = stringResource(R.string.features_shade_title),
                         summary = stringResource(R.string.features_shade_summary),
-                        onClick = {
-                            context.startActivity(Intent(context, ShadeActivity::class.java))
-                        },
+                        onClick = { onNavigate(Route.Shade) },
                     )
                 }
                 AppCard(modifier = Modifier.nextCard()) {
                     ArrowPreference(
                         title = stringResource(R.string.features_transit_title),
                         summary = stringResource(R.string.features_transit_summary),
-                        onClick = {
-                            context.startActivity(Intent(context, TransitActivity::class.java))
-                        },
+                        onClick = { onNavigate(Route.Transit) },
                     )
                 }
                 AppCard(modifier = Modifier.nextCard()) {
                     ArrowPreference(
                         title = stringResource(R.string.features_fpquick_title),
                         summary = stringResource(R.string.features_fpquick_summary),
-                        onClick = {
-                            context.startActivity(Intent(context, FpQuickActivity::class.java))
-                        },
+                        onClick = { onNavigate(Route.FpQuick) },
                     )
                 }
             }

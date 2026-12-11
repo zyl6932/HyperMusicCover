@@ -30,8 +30,8 @@ import com.os4.musiccover.ui.util.AppDropdownPreference
  * The notification shade's settings: the album cover as a moving background behind the shade.
  *
  * Its own screen rather than a section of the lock screen's, because it is a separate feature
- * with a separate failure surface. See [ShadeActivity][com.os4.musiccover.ShadeActivity] for why
- * it is a screen and not a page.
+ * with a separate failure surface. It is a route of AppNavHost now, so it arranges its own
+ * window and back handling like every other sub-page.
  *
  * The frame is [PageScaffold]'s. Every value is an Int on the wire and the module clamps it.
  */

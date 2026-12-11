@@ -38,34 +38,8 @@ import com.os4.musiccover.ui.util.AppDropdownPreference
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import kotlin.math.roundToInt
 
-class MiniPlayerActivity : ComponentActivity() {
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.wrapContext(newBase, LocaleHelper.getSavedLanguage(newBase)))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val settings = AppSettings.load(this)
-        val theme = runCatching { ColorSchemeMode.valueOf(settings.themeMode) }
-            .getOrDefault(ColorSchemeMode.System)
-        setContent {
-            AppTheme(themeMode = theme, useOs4Ui = settings.useOs4Ui, cardGlass = settings.cardGlass) { MiniPlayerPage(settings.isBlurEnabled, resumes, ::finish) }
-        }
-    }
-
-    // See CoverActivity: asked again each time the screen comes back to the front.
-    private var resumes by mutableIntStateOf(0)
-    private var resumedOnce = false
-
-    override fun onResume() {
-        super.onResume()
-        if (resumedOnce) resumes++ else resumedOnce = true
-    }
-}
-
 @Composable
-private fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
+internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
     val context = LocalContext.current
     var configText by remember { mutableStateOf(MiniPlayerConfig.defaultJson()) }
     var alive by remember { mutableStateOf(false) }

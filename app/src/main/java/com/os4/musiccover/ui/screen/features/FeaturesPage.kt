@@ -1,10 +1,8 @@
 package com.os4.musiccover.ui.screen.features
-
 import com.os4.musiccover.ui.util.nextCard
 import com.os4.musiccover.ui.util.AppCard
 import com.os4.musiccover.ui.util.firstCard
 import com.os4.musiccover.ui.util.FoldUnder
-import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +26,6 @@ import androidx.core.content.edit
 import com.os4.musiccover.island.MiniPlayerConfig
 import com.os4.musiccover.app.ModuleBridge
 import com.os4.musiccover.R
-import com.os4.musiccover.app.LyricStyleActivity
 import com.os4.musiccover.app.SettingsStore
 import com.os4.musiccover.ui.component.SettingsNotices
 import com.os4.musiccover.ui.util.PageScaffold
@@ -79,6 +76,7 @@ internal fun CoverPageView(
     isBlurEnabled: Boolean,
     refreshKey: Int,
     extraBottomPadding: Dp = 0.dp,
+    onOpenLyricStyle: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -221,7 +219,7 @@ internal fun CoverPageView(
                             ClockGroup(enabled, module.coverFeature, module) { module = it }
                         }
                         1 -> CardGroup(enabled, module) { module = it }
-                        else -> LyricsGroup(coverOn, module) { module = it }
+                        else -> LyricsGroup(coverOn, module, onOpenLyricStyle) { module = it }
                     }
                 }
             }
@@ -391,6 +389,7 @@ private fun ClockGroup(
 private fun LyricsGroup(
     enabled: Boolean,
     module: ModuleBridge.State,
+    onOpenLyricStyle: () -> Unit,
     onChange: (ModuleBridge.State) -> Unit,
 ) {
     val context = LocalContext.current
@@ -504,7 +503,7 @@ private fun LyricsGroup(
                 ArrowPreference(
                     title = stringResource(R.string.lyrics_style_title),
                     enabled = enabled,
-                    onClick = { context.startActivity(Intent(context, LyricStyleActivity::class.java)) },
+                    onClick = onOpenLyricStyle,
                 )
                 SwitchPreference(
                     title = stringResource(R.string.lyrics_online),

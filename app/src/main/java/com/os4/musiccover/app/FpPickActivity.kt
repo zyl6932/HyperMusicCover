@@ -63,97 +63,19 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 指纹快捷功能's pickers, each a screen of its own for the same reason [CoverActivity] is: the
- * platform's transition in and out, and its back handling with it. They answer with
- * [EXTRA_ENTRY], the item's JSON as FpQuickActivity stores it.
+ * 指纹快捷功能's pickers, two routes over the fingerprint page. They answer with the item's JSON
+ * through AppNavHost, which hands it back to the page that opened them.
  *
  * The page itself is InstallerX Revived's MiuixApplyPage: miuix's InputField for the search, one
  * lazy item per row shaped as segments of a card, icons loaded as their rows come into view.
  */
-internal const val EXTRA_ENTRY = "entry"
-private const val EXTRA_SHORTCUT = "shortcut"
-private const val EXTRA_PKG = "pkg"
-private const val EXTRA_LABEL = "label"
-
-/** The launchable apps; with [EXTRA_SHORTCUT], an app is a step towards one of its shortcuts. */
-class FpAppPickActivity : ComponentActivity() {
-
-    companion object {
-        fun intent(context: Context, forShortcut: Boolean): Intent =
-            Intent(context, FpAppPickActivity::class.java).putExtra(EXTRA_SHORTCUT, forShortcut)
-    }
-
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.wrapContext(newBase, LocaleHelper.getSavedLanguage(newBase)))
-    }
-
-    // The shortcut chosen one screen further in comes back through here and goes straight on out.
-    private val shortcut = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == Activity.RESULT_OK && it.data != null) {
-            setResult(Activity.RESULT_OK, it.data)
-            finish()
-        }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val settings = AppSettings.load(this)
-        val theme = runCatching { ColorSchemeMode.valueOf(settings.themeMode) }
-            .getOrDefault(ColorSchemeMode.System)
-        val forShortcut = intent.getBooleanExtra(EXTRA_SHORTCUT, false)
-        setContent {
-            AppTheme(themeMode = theme, useOs4Ui = settings.useOs4Ui, cardGlass = settings.cardGlass) {
-                AppPicker(settings.isBlurEnabled, forShortcut, ::finish) { app ->
-                    if (forShortcut) {
-                        shortcut.launch(Intent(this, FpShortcutPickActivity::class.java)
-                            .putExtra(EXTRA_PKG, app.pkg).putExtra(EXTRA_LABEL, app.label))
-                    } else {
-                        answer(JSONObject().put("t", "app").put("pkg", app.pkg).put("label", app.label))
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** One app's launcher shortcuts, asked of SystemUI. */
-class FpShortcutPickActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.wrapContext(newBase, LocaleHelper.getSavedLanguage(newBase)))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val settings = AppSettings.load(this)
-        val theme = runCatching { ColorSchemeMode.valueOf(settings.themeMode) }
-            .getOrDefault(ColorSchemeMode.System)
-        val pkg = intent.getStringExtra(EXTRA_PKG).orEmpty()
-        val appLabel = intent.getStringExtra(EXTRA_LABEL).orEmpty()
-        setContent {
-            AppTheme(themeMode = theme, useOs4Ui = settings.useOs4Ui, cardGlass = settings.cardGlass) {
-                ShortcutPicker(settings.isBlurEnabled, pkg, ::finish) { sc ->
-                    answer(JSONObject().put("t", "shortcut").put("pkg", pkg).put("id", sc.id)
-                        .put("label", sc.label).put("app", appLabel))
-                }
-            }
-        }
-    }
-}
-
-private fun Activity.answer(entry: JSONObject) {
-    setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_ENTRY, entry.toString()))
-    finish()
-}
 
 internal fun appIcon(context: Context, pkg: String): Bitmap? = runCatching {
     context.packageManager.getApplicationIcon(pkg).toBitmap(120, 120)
 }.getOrNull()
 
 /** A launchable app for the picker; its icon is loaded when its row comes into view. */
-private class AppEntry(val pkg: String, val label: String)
+internal class AppEntry(val pkg: String, val label: String)
 
 /** A segment of one card drawn as separate lazy items, as MiuixApplyPage shapes its rows. */
 private fun segmentShape(index: Int, size: Int): RoundedCornerShape {
@@ -220,7 +142,7 @@ private val placement = spring(stiffness = Spring.StiffnessMediumLow,
     visibilityThreshold = IntOffset.VisibilityThreshold)
 
 @Composable
-private fun AppPicker(blur: Boolean, forShortcut: Boolean, onBack: () -> Unit, onPick: (AppEntry) -> Unit) {
+internal fun AppPicker(blur: Boolean, forShortcut: Boolean, onBack: () -> Unit, onPick: (AppEntry) -> Unit) {
     val context = LocalContext.current
     var apps by remember { mutableStateOf<List<AppEntry>?>(null) }
     // For 「App 快捷方式」 only the apps that have one (the user, 2026-10-21); SystemUI knows which.
@@ -292,7 +214,7 @@ private fun AppPicker(blur: Boolean, forShortcut: Boolean, onBack: () -> Unit, o
 }
 
 @Composable
-private fun ShortcutPicker(
+internal fun ShortcutPicker(
     blur: Boolean,
     pkg: String,
     onBack: () -> Unit,
