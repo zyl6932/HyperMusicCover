@@ -8,6 +8,9 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 高德's half of the lock screen's bus and subway card, in 高德's process: what ColorOS 17's
@@ -84,8 +87,8 @@ internal object AmapTransitShare {
     /** An unchanged state is told SystemUI again this often (a restarted SystemUI asks anyway). */
     private const val KEEPALIVE_MS = 60_000L
 
-    /** 高德's own walking island, posted every second while its walking navigation runs. */
-    private const val WALK_ISLAND_STALE_MS = 5_000L
+    /** Grace window right after notify(1236) before querying NotificationManager.activeNotifications. */
+    private const val WALK_ISLAND_GRACE_MS = 2_000L
 
     private val worker: Handler = Handler(Gen.handlerThread("mc-transit").looper)
 
@@ -117,7 +120,9 @@ internal object AmapTransitShare {
     /** The end card waits on a subway's way out too (GaoDePtFinalDestCardManager's waitRideCode). */
     private var finalOnExit = false
 
+    @Volatile private var walkIslandPosted = false
     @Volatile private var walkIslandAt = 0L
+    private var lastWalkIslandUp = false
     /** 高德's walking navigation of the current walk, its last frame, and when that came. */
     private var walkMsg: JSONObject? = null
     private var walkMsgAt = 0L
@@ -157,6 +162,10 @@ internal object AmapTransitShare {
     private val dismiss = Runnable { dismissAll("silence") }
     private val tick = Runnable { update() }
     private val finalCard = Runnable { showFinal("last ride") }
+    private val cruiseTick = Runnable {
+        val ctx = AmapImmerse.context() ?: return@Runnable
+        if (enabled) lastSent?.let { show(ctx, it) }
+    }
 
     // ------------------------------------------------------------------ hooks
 
@@ -196,15 +205,49 @@ internal object AmapTransitShare {
         }
     }
 
-    /** 高德's own walking island (1236) was posted, or taken down. */
-    fun walkIsland(posted: Boolean) {
-        val was = walkIslandUp()
-        walkIslandAt = if (posted) SystemClock.uptimeMillis() else 0L
-        if (was != walkIslandUp()) worker.post { update() }
+    /** Resolves whether Amap's native walking island (1236) is active, combining grace window and live NotificationManager state. */
+    internal fun resolveWalkIslandUp(
+        simulating: Boolean,
+        posted: Boolean,
+        sincePostedMs: Long,
+        systemActive: Boolean?,
+        graceMs: Long = WALK_ISLAND_GRACE_MS,
+    ): Boolean {
+        if (simulating) return false
+        if (posted && sincePostedMs in 0 until graceMs) return true
+        return systemActive ?: posted
     }
 
-    fun walkIslandUp(): Boolean =
-        !simulating && walkIslandAt != 0L && SystemClock.uptimeMillis() - walkIslandAt < WALK_ISLAND_STALE_MS
+    /** Avoids skipping identical transit entities when native walk-island yield state changed. */
+    internal fun shouldSkipTell(
+        entity: String?,
+        lastSent: String?,
+        now: Long,
+        lastSentAt: Long,
+        walkIslandUp: Boolean,
+        lastWalkIslandUp: Boolean,
+        keepaliveMs: Long = KEEPALIVE_MS,
+    ): Boolean = entity != null &&
+        entity == lastSent &&
+        walkIslandUp == lastWalkIslandUp &&
+        now - lastSentAt < keepaliveMs
+
+    /** 高德's own walking island (1236) was posted, or taken down. */
+    fun walkIsland(posted: Boolean) {
+        val wasPosted = walkIslandPosted
+        val wasUp = walkIslandUp()
+        walkIslandPosted = posted
+        walkIslandAt = if (posted) SystemClock.uptimeMillis() else 0L
+        if (wasPosted != posted || wasUp != walkIslandUp()) worker.post { update() }
+    }
+
+    fun walkIslandUp(): Boolean {
+        val sincePosted = if (walkIslandAt != 0L) SystemClock.uptimeMillis() - walkIslandAt else -1L
+        val systemActive = AmapTransitIsland.isNativeWalkNotificationActive(AmapImmerse.context())
+        return resolveWalkIslandUp(simulating, walkIslandPosted, sincePosted, systemActive)
+    }
+
+    fun isSimulating(): Boolean = simulating
 
     /** 高德's walking navigation of a walk of this trip is running (its channel 101). */
     private fun walkNaviUp(): Boolean =
@@ -246,16 +289,26 @@ internal object AmapTransitShare {
         worker.post {
             val caps = capsules ?: return@post
             val at = milestones.legAt
-            if (at !in 0 until caps.length() || !walking(caps, at)) {
-                Xp.log(TAG + "walk button, but leg $at is not a walk")
+            val inRange = at in 0 until caps.length()
+            val isWalkLeg = inRange && walking(caps, at)
+            val isTransferWalk = lastStatus == AmapTransitCard.ARRIVE_TRANSFER_STATION
+            val isArrivalExit = lastStatus == AmapTransitCard.ARRIVE_LINE_DESTINATION ||
+                lastStatus == AmapTransitCard.ARRIVE_FINAL_DESTINATION
+            if (!isWalkLeg && !isTransferWalk && !isArrivalExit) {
+                Xp.log(TAG + "walk button, but leg $at is not a walk (status=$lastStatus)")
                 return@post
             }
             val plan = plans.firstOrNull { AmapTransitEntity.fits(it, caps) }
             var name = ""
             var lat: Double? = null
             var lng: Double? = null
-            if (at + 1 < caps.length() && !walking(caps, at + 1)) {
-                val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at + 1))
+            val nextRide = if (isWalkLeg || isTransferWalk) {
+                var k = at + 1
+                while (k < caps.length() && walking(caps, k)) k++
+                if (k < caps.length()) k else -1
+            } else -1
+            if (nextRide >= 0) {
+                val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, nextRide))
                 name = seg?.optJSONObject("on_station")?.optString("name")?.trim().orEmpty()
                 val c = seg?.optJSONObject("inport")?.optJSONObject("coord")
                     ?: seg?.optJSONObject("driver_coord_list")?.optJSONObject("start")
@@ -375,6 +428,7 @@ internal object AmapTransitShare {
     private fun reset() {
         worker.removeCallbacks(dismiss)
         worker.removeCallbacks(tick)
+        worker.removeCallbacks(cruiseTick)
         worker.removeCallbacks(finalCard)
         capsules = null
         card = null
@@ -386,6 +440,7 @@ internal object AmapTransitShare {
         finalAt = 0L
         finalOnExit = false
         walkMsg = null
+        lastWalkIslandUp = false
         nearLeg = -1
         lastHeard = ""
         countLeg = -1
@@ -434,6 +489,8 @@ internal object AmapTransitShare {
         var info: AmapTransitEntity.Live? = null
         var wake = 0L
         var walkNavi: JSONObject? = null
+        var nextArrivals: JSONArray? = null
+        var altArrivals: JSONArray? = null
         if (held != null) {
             status = held.status
             info = AmapTransitEntity.Live(0, 1.0, "", JSONArray())
@@ -444,21 +501,31 @@ internal object AmapTransitShare {
             legCard = c
             val seg = plan.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, shown))
             val total = (seg?.optJSONArray("via_st_list")?.length() ?: -1) + 1
+            val isBus = !subway(caps, shown, plan)
             info = AmapTransitEntity.Live(total.coerceAtLeast(0), -1.0, "",
-                arrivals(seg, !subway(caps, shown, plan)))
+                arrivals(seg, isBus))
+            if (isBus) altArrivals = buildAltArrivals(seg)
             status = AmapTransitCard.ARRIVE_ORIGIN_NEARBY
         } else if (walking(caps, at)) {
             status = ""
             if (walkOn) walkNavi = walkMsg
+            if (plan != null && at + 1 < n && !walking(caps, at + 1)) {
+                val nextSeg = plan.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at + 1))
+                nextArrivals = arrivals(nextSeg, !subway(caps, at + 1, plan))
+            }
         } else {
             info = ride(at, caps, plan, legCard, now)
             val group = live?.optJSONObject("locationData")?.optInt("groupIndex", -1) ?: -1
             val tip = if (group != at) -1
                 else live?.optJSONObject("arriveRemind")?.optInt("tipType", -1) ?: -1
             // tipType 48: 高德 counting the leg as done (seen the moment a ride's card gave way).
-            val step = milestones.rideStatus(info.remain, at == n - 1, tip == 48, plan != null, now)
+            val step = milestones.rideStatus(info.remain, at == n - 1, tip == 48, plan != null, now, tip)
             status = step.status
             wake = step.wakeAt
+            if (status == AmapTransitCard.WAITING && !subway(caps, at, plan)) {
+                val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at))
+                altArrivals = buildAltArrivals(seg)
+            }
             // The last ride's end card was set going, and the ride is plainly still under way: two
             // stops and more left. A wrong count had it read as over, so the end card is let go.
             if (finalPending() && at == n - 1 && info.remain >= 2 &&
@@ -474,9 +541,16 @@ internal object AmapTransitShare {
         val nearby = status == AmapTransitCard.ARRIVE_ORIGIN_NEARBY
         val exit = if (nearby) "" else AmapTransitEntity.exit(legCard)
             .also { if (it.isNotEmpty()) exits[shown] = it }.ifEmpty { exits[shown].orEmpty() }
+        val locData = live?.optJSONObject("locationData")
+        val locGroup = locData?.optInt("groupIndex", -1) ?: -1
+        val locType = locData?.optInt("groupType", -1) ?: -1
+        val useGroupWalk = locData != null && (locGroup == at || locType == 0)
+        val groupDist = if (useGroupWalk) locData!!.optInt("groupRemainDistance", -1) else -1
+        val groupTime = if (useGroupWalk) locData!!.optInt("groupRemainTime", -1) else -1
         val entity = AmapTransitEntity.build(plan, caps, legCard, shown, status, info,
             if (plan == null) AmapTransitEntity.Fallback(ArrayList(milestones.seen), milestones.boardRemain)
-            else null, exit, if (nearby) "" else AmapTransitEntity.sentence(legCard), tripId, walkNavi)
+            else null, exit, if (nearby) "" else AmapTransitEntity.sentence(legCard), tripId, walkNavi,
+            nextArrivals, groupDist, groupTime, altArrivals)
         // The last ride's 到站, with nothing after it: the end card follows (FinalDestCardManager).
         if (status == AmapTransitCard.ARRIVE_LINE_DESTINATION && shown == n - 1 && finalAt == 0L) {
             finalOnExit = subway(caps, shown, plan)
@@ -523,40 +597,40 @@ internal object AmapTransitShare {
         // its stop count belongs to that leg only: on a walk it counts something else.
         val group = live?.optJSONObject("locationData")?.optInt("groupIndex", -1) ?: -1
         val where = if (group == at) live?.optJSONObject("arriveRemind") else null
-        val loc = if (c != null && index(c) == at) c.optJSONObject("location") else null
+        val sameCard = c != null && index(c) == at
+        val loc = if (sameCard) c!!.optJSONObject("location") else null
         val bus = !subway(caps, at, plan)
         val cardCount = loc?.optInt("remainStations", -1) ?: -1
         val liveCount = where?.optInt("remainStopNum", -1) ?: -1
-        val said = if (c == null) -1
+        val said = if (!sameCard) -1
             else Regex("(\\d+)\\s*站").find(AmapTransitEntity.sentence(c))?.groupValues?.get(1)?.toIntOrNull() ?: -1
         val cur = where?.optString("curStopName").orEmpty().replace(" ", "").trim()
         val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at))
         val total = (seg?.optJSONArray("via_st_list")?.length() ?: -1) + 1
+        val named = byName(seg, cur)
+        val validSaid = if (said > 0 && (total <= 0 || said <= total)) said else -1
+        val validNamed = if (named > 0 && (total <= 0 || named <= total)) named else -1
         // The card's count believed only once 高德 has shown it is about this ride ([countLeg]).
         if (firstCountLeg != at) {
             firstCountLeg = at
             firstCount = cardCount
         } else if (cardCount != firstCount) countLeg = at
-        if (where != null) countLeg = at
+        if (liveCount >= 0 || validSaid > 0 || validNamed > 0) countLeg = at
         val believed = countLeg == at || total <= 0
-        // A bus counts its own stops more finely than the card; a subway's card is its own count.
-        // Not yet believed, the ride is all ahead of it, as the plan has it.
-        val counted = if (believed) listOf(if (bus) liveCount else cardCount, cardCount, liveCount, said)
-            .firstOrNull { it >= 0 } else total
-        // No count at all: 0 only once the ride has been counted - seen first with none, it is the
-        // plan's whole ride rather than its end.
-        val remain = counted ?: if (milestones.counted || total <= 0) 0 else total
+        val pct = loc?.optDouble("persent", -1.0) ?: -1.0
+        val remain = AmapTransitMilestones.resolveRemain(
+            bus, total, cardCount, liveCount, said, named, pct, believed, milestones.counted,
+        )
         // Every count 高德 gives, and the one its stop name implies (named), once per change: the
         // island ran a stop ahead early in a subway ride (user, 10-13) - which count moved first.
-        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=${byName(seg, cur)}" +
+        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=$named" +
             if (believed) "" else " (card not yet believed)"
         if (heard != lastHeard) {
             lastHeard = heard
             Xp.log(TAG + "ride $at/$total: $heard -> $remain")
         }
         milestones.observe(remain, total, cur, now)
-        return AmapTransitEntity.Live(remain, loc?.optDouble("persent", -1.0) ?: -1.0, cur,
-            arrivals(seg, bus))
+        return AmapTransitEntity.Live(remain, pct, cur, arrivals(seg, bus))
     }
 
     /**
@@ -574,8 +648,8 @@ internal object AmapTransitShare {
     }
 
     /**
-     * The next arrivals at the stop a ride boards at, as ColorOS's realtime items: a subway's
-     * `subway[].tripTime`, a bus's `realtime.buses[].trip`, the ride's own line first.
+     * The next arrival at the stop a ride boards at (first active vehicle only, per Occam's razor):
+     * a subway's `subway[].tripTime[0]`, or a bus's `realtime.buses[].trip[0]`.
      */
     private fun arrivals(seg: JSONObject?, bus: Boolean): JSONArray {
         val out = JSONArray()
@@ -586,28 +660,110 @@ internal object AmapTransitShare {
             val lines = live?.optJSONArray("subway") ?: return out
             val line = pick(lines, "lineId", id) ?: return out
             val times = line.optJSONArray("tripTime") ?: return out
-            for (i in 0 until times.length()) {
-                val t = times.optJSONObject(i) ?: continue
-                out.put(JSONObject()
-                    .put("mainTitle", t.optString("mainTitle").trim())
-                    .put("orderTiptext", t.optString("orderTiptext").trim())
-                    .put("lineName", name)
-                    .put("lineDirection", dir))
-            }
+            val t = times.optJSONObject(0) ?: return out
+            out.put(JSONObject()
+                .put("mainTitle", t.optString("mainTitle").trim())
+                .put("orderTiptext", t.optString("orderTiptext").trim())
+                .put("lineName", name)
+                .put("lineDirection", dir))
         } else {
             val buses = live?.optJSONObject("realtime")?.optJSONArray("buses") ?: return out
             val b = pick(buses, "line", id) ?: return out
-            val trips = b.optJSONArray("trip")
-            for (i in 0 until (trips?.length() ?: 0)) {
-                val t = trips!!.optJSONObject(i) ?: continue
-                val words = t.optString("grade_words").trim().ifEmpty { b.optString("sub_status").trim() }
-                out.put(JSONObject()
+            val item = parseBusRealtime(b, name, dir) ?: return out
+            out.put(item)
+        }
+        return out
+    }
+
+    /** Parses the first upcoming bus or readable status (`new_doc` / `busStatusExtends`) without bare numeric codes. */
+    private fun parseBusRealtime(b: JSONObject, name: String, dir: String): JSONObject? {
+        val trips = b.optJSONArray("trip")
+        val t = trips?.optJSONObject(0)
+        if (t != null) {
+            val newDoc = extractNewDoc(t.opt("new_doc"))
+            val rawGrade = t.optString("grade_words").trim()
+            val arrivalSec = t.optString("arrival").trim().toDoubleOrNull()?.roundToInt() ?: -1
+            val words = when {
+                arrivalSec > 0 -> "${max(1, ceil(arrivalSec / 60.0).toInt())}分钟"
+                newDoc.isNotEmpty() && !newDoc.all { it.isDigit() } -> newDoc
+                rawGrade.isNotEmpty() && !rawGrade.all { it.isDigit() } -> rawGrade
+                else -> ""
+            }
+            val stopsLeft = t.optString("station_left").trim().let { if (it.isEmpty()) "" else it + "站" }
+            if (words.isNotEmpty() || stopsLeft.isNotEmpty()) {
+                return JSONObject()
                     .put("mainTitle", words)
-                    .put("orderTiptext", t.optString("station_left").trim().let { if (it.isEmpty()) "" else it + "站" })
+                    .put("orderTiptext", stopsLeft)
                     .put("lineName", name)
-                    .put("lineDirection", dir))
+                    .put("lineDirection", dir)
+                    .put("arrivalSec", arrivalSec)
             }
         }
+        val extend = extractStatusExtend(b.optJSONArray("busStatusExtends"))
+        val subText = b.optString("sub_text").trim()
+        val rawSub = b.optString("sub_status").trim()
+        val statusWords = when {
+            extend.isNotEmpty() && !extend.all { it.isDigit() } -> extend
+            subText.isNotEmpty() && !subText.all { it.isDigit() } -> subText
+            rawSub.isNotEmpty() && !rawSub.all { it.isDigit() } -> rawSub
+            else -> ""
+        }
+        if (statusWords.isEmpty()) return null
+        return JSONObject()
+            .put("mainTitle", statusWords)
+            .put("orderTiptext", "")
+            .put("lineName", name)
+            .put("lineDirection", dir)
+            .put("arrivalSec", Int.MAX_VALUE)
+    }
+
+    private fun extractNewDoc(raw: Any?): String = when (raw) {
+        is JSONObject -> raw.optString("title").trim()
+            .ifEmpty { raw.optString("text").trim() }
+            .ifEmpty { raw.optString("desc").trim() }
+        is String -> raw.trim()
+        else -> ""
+    }
+
+    private fun extractStatusExtend(arr: JSONArray?): String {
+        if (arr == null) return ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val t = o.optString("text").trim().ifEmpty { o.optString("title").trim() }
+            if (t.isNotEmpty() && !t.all { it.isDigit() }) return t
+        }
+        return ""
+    }
+
+    /** Matches `segmentlist[].alterlist[]` against `realtime.buses[]`, returning up to 2 sorted alternative lines. */
+    private fun buildAltArrivals(seg: JSONObject?): JSONArray {
+        val out = JSONArray()
+        val rawAlts = seg?.optJSONArray("alterlist") ?: return out
+        val buses = live?.optJSONObject("realtime")?.optJSONArray("buses")
+        data class AltRow(val obj: JSONObject, val sec: Int)
+        val rows = ArrayList<AltRow>()
+        for (i in 0 until rawAlts.length()) {
+            val a = rawAlts.optJSONObject(i) ?: continue
+            val altId = a.optString("busid").trim()
+            val altName = a.optString("bus_key_name").trim().ifEmpty { a.optString("busname").trim() }
+            if (altName.isEmpty()) continue
+            val altDir = a.optString("directionName").trim()
+            val matchedBus = if (buses != null && altId.isNotEmpty()) pick(buses, "line", altId) else null
+            val rt = matchedBus?.let { parseBusRealtime(it, altName, altDir) }
+            val sec = rt?.optInt("arrivalSec", Int.MAX_VALUE) ?: Int.MAX_VALUE
+            rows.add(AltRow(
+                JSONObject()
+                    .put("lineName", altName)
+                    .put("lineDirection", altDir)
+                    .put("realtimeMain", rt?.optString("mainTitle").orEmpty())
+                    .put("realtimeOrder", rt?.optString("orderTiptext").orEmpty())
+                    .put("busWaitTime", a.optString("busWaitTime").trim())
+                    .put("intervalDesc", a.optString("interval_desc").trim()),
+                sec,
+            ))
+        }
+        rows.sortBy { it.sec }
+        for (i in 0 until minOf(2, rows.size)) out.put(rows[i].obj)
         return out
     }
 
@@ -722,9 +878,11 @@ internal object AmapTransitShare {
     /** Passes the entity on; the same one again only once KEEPALIVE_MS has gone. */
     private fun tell(entity: String?, status: String) {
         val now = SystemClock.uptimeMillis()
-        if (entity != null && entity == lastSent && now - lastSentAt < KEEPALIVE_MS) return
+        val walkUp = walkIslandUp()
+        if (shouldSkipTell(entity, lastSent, now, lastSentAt, walkUp, lastWalkIslandUp)) return
         lastSent = entity
         lastSentAt = now
+        lastWalkIslandUp = walkUp
         if (status != lastStatus) Xp.log(TAG + "status " + lastStatus.ifEmpty { "-" } + " -> " +
             status.ifEmpty { if (entity == null) "end" else "walk" })
         lastStatus = status
@@ -771,6 +929,27 @@ internal object AmapTransitShare {
             if (!on) show(ctx, null)
             else lastSent?.let { show(ctx, it) }
         }
+    }
+
+    /** Toggles whether waiting capsules show countdown minutes vs split direction. */
+    fun setWaitCountdown(on: Boolean) {
+        worker.post {
+            if (AmapTransitFocus.waitCountdownInPill == on) return@post
+            AmapTransitFocus.waitCountdownInPill = on
+            Xp.log(TAG + "wait capsule countdown " + (if (on) "on" else "off"))
+            val ctx = AmapImmerse.context() ?: return@post
+            if (enabled) lastSent?.let { show(ctx, it) }
+        }
+    }
+
+    /** Schedules a single refresh after [delayMs] so a riding stop can switch into cruise pill. */
+    fun scheduleCruise(delayMs: Long) {
+        worker.removeCallbacks(cruiseTick)
+        if (delayMs > 0L) worker.postDelayed(cruiseTick, delayMs)
+    }
+
+    fun cancelCruise() {
+        worker.removeCallbacks(cruiseTick)
     }
 
     /**
@@ -840,6 +1019,18 @@ internal object AmapTransitShare {
             "begin" -> worker.post { channel(false) }
             "stop" -> worker.post { channel(true) }
             "demo" -> worker.post { tell(AmapTransitScene.DEMO, "demo") }
+            "showcase" -> {
+                val idx = json.trim().toIntOrNull() ?: 0
+                val step = AmapTransitShowcase.steps.getOrNull(idx) ?: return "invalid"
+                worker.post {
+                    worker.removeCallbacks(dismiss)
+                    worker.removeCallbacks(tick)
+                    lastSent = null
+                    lastStatus = ""
+                    tell(step.entity, step.status)
+                }
+                return "showcase|${AmapTransitShowcase.steps.size}|${step.label}"
+            }
             "end" -> worker.post { dismissAll("probe") }
             "fast" -> worker.post { milestones.scale = 0.1 }
             "slow" -> worker.post { milestones.scale = 1.0 }
@@ -972,6 +1163,7 @@ internal object AmapTransitShare {
         when {
             o.has("cardData") -> take(RIDE_BIZ, json)
             o.has("datas") -> take(LIVE_BIZ, json)
+            o.has("message") -> walkNavi(json)
             else -> Xp.log(TAG + "raw: neither a card nor a live payload")
         }
     }

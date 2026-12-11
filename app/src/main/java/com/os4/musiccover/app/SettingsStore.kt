@@ -251,6 +251,7 @@ object SettingsStore {
                 ?: state.lyricAppearance,
             fpAvoid = p.getInt(SettingSpec.FP_AVOID.key, state.fpAvoid),
             transit = p.getBoolean(SettingSpec.TRANSIT.key, state.transit),
+            transitWaitCd = p.getBoolean(SettingSpec.TRANSIT_WAIT_CD.key, state.transitWaitCd),
             pickup = p.getBoolean(SettingSpec.PICKUP.key, state.pickup),
         )
     }
