@@ -14,7 +14,6 @@ import android.os.Bundle;
 
 import com.os4.musiccover.lyrics.LyricStyle;
 import com.os4.musiccover.lyrics.LyricAppearance;
-import com.os4.musiccover.lyrics.LockLyrics;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -1045,8 +1044,7 @@ public final class Settings {
      */
     public static final Bool LYRIC_SHOW_PLACEHOLDER = new Bool(SettingSpec.LYRIC_SHOW_PLACEHOLDER)
             .op("lyricplaceholder", "on", Absent.TOGGLE)
-            .file("lyricplaceholder")
-            .then(c -> LockLyrics.onProviderLyrics());
+            .file("lyricplaceholder");
 
     /**
      * Where the lines settle in their column: LockLyrics.ALIGN_LEFT, _CENTER or _RIGHT.

@@ -112,6 +112,12 @@ public final class LockLyrics {
         Settings.LYRIC_HDR.then(REFRESH);
         Settings.LYRIC_TRANS.then(REFRESH);
         Settings.LYRIC_ROMA.then(REFRESH);
+        // Switching the placeholder on gives the song on screen the chance of one: with the
+        // catalogue answers it already has, only a fresh lookup can produce the player's line.
+        Settings.LYRIC_SHOW_PLACEHOLDER.apply((c, v) -> {
+            onProviderLyrics();
+            return true;
+        });
     }
 
     /**
@@ -1077,7 +1083,7 @@ public final class LockLyrics {
      * lyric takes its place. Not when what is up already came from the player's own session, its
      * file, or either bridge: a re-run would only find that again.
      */
-    public static void onProviderLyrics() {
+    static void onProviderLyrics() {
         Main.main().post(() -> {
             if (!Settings.LYRICS.on() || sDemo || sKey.isEmpty() || sController == null) return;
             if (!sLines.isEmpty() && (sSource == LyricSource.SRC_LYRIC_INFO
