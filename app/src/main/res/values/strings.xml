@@ -183,6 +183,8 @@
     <string name="lyrics_trans">显示翻译</string>
     <string name="lyrics_enabled">启用锁屏歌词</string>
     <string name="lyrics_roma">显示罗马音</string>
+    <string name="lyrics_placeholder">显示纯音乐占位歌词</string>
+    <string name="lyrics_placeholder_summary">无歌词时显示播放器给出的“纯音乐，请欣赏”等提示；关闭时保留封面。</string>
     <string name="lyrics_style_title">歌词外观</string>
     <string name="lyrics_style_general">通用</string>
     <string name="lyrics_style_text">文字</string>

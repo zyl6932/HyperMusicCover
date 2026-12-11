@@ -176,6 +176,8 @@
     <string name="lyrics_trans">Show translations</string>
     <string name="lyrics_enabled">Enable lock screen lyrics</string>
     <string name="lyrics_roma">Show romanisations</string>
+    <string name="lyrics_placeholder">Show instrumental placeholders</string>
+    <string name="lyrics_placeholder_summary">Show the player\'s \"no lyrics\" notice when a track has none; off keeps the cover.</string>
     <string name="lyrics_style_title">Lyric appearance</string>
     <string name="lyrics_style_general">General</string>
     <string name="lyrics_style_text">Text</string>

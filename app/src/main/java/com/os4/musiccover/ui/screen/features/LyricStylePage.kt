@@ -124,6 +124,7 @@ internal fun LyricStylePageView(
             lyricTransWeight = DEFAULT_WEIGHT,
             lyricsTrans = true,
             lyricsRoma = false,
+            lyricsPlaceholder = false,
             lyricsHdr = false,
             lyricAppearance = json,
         )
@@ -136,6 +137,7 @@ internal fun LyricStylePageView(
         ModuleBridge.setLyricWeight(context, "transweight", DEFAULT_WEIGHT)
         ModuleBridge.setLyricsTrans(context, true)
         ModuleBridge.setLyricsRoma(context, false)
+        ModuleBridge.setLyricsPlaceholder(context, false)
         ModuleBridge.setLyricsHdr(context, false)
         ModuleBridge.setLyricAppearance(context, json)
     }
@@ -284,6 +286,16 @@ internal fun LyricStylePageView(
                         onCheckedChange = {
                             module = module.copy(lyricsRoma = it)
                             ModuleBridge.setLyricsRoma(context, it)
+                        },
+                    )
+                    SwitchPreference(
+                        title = stringResource(R.string.lyrics_placeholder),
+                        summary = stringResource(R.string.lyrics_placeholder_summary),
+                        checked = module.lyricsPlaceholder,
+                        enabled = enabled,
+                        onCheckedChange = {
+                            module = module.copy(lyricsPlaceholder = it)
+                            ModuleBridge.setLyricsPlaceholder(context, it)
                         },
                     )
                     // A screen with no HDR headroom gets nothing from the highlight and would still

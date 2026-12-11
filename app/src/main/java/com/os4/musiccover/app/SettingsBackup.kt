@@ -35,6 +35,7 @@ object SettingsBackup {
     private const val KEY_AOD_BIG_CLOCK = "aodBigClock"
     private const val KEY_LYRICS_ROMA = "lyricsRomanisation"
     private const val KEY_LYRICS_ONLINE = "lyricsOnline"
+    private const val KEY_LYRICS_PLACEHOLDER = "lyricsShowPlaceholder"
     private const val KEY_LYRICS_ALIGN = "lyricsAlignment"
     private const val KEY_LYRICS_SIZE = "lyricsSize"
     private const val KEY_LYRICS_BG_SIZE = "lyricsBackingSize"
@@ -83,6 +84,7 @@ object SettingsBackup {
             json.put(KEY_AOD_BIG_CLOCK, module.aodBigClock)
             json.put(KEY_LYRICS_ROMA, module.lyricsRoma)
             json.put(KEY_LYRICS_ONLINE, module.lyricsOnline)
+            json.put(KEY_LYRICS_PLACEHOLDER, module.lyricsPlaceholder)
             json.put(KEY_LYRICS_ALIGN, module.lyricsAlign)
             json.put(KEY_LYRICS_SIZE, module.lyricSizeSp.toDouble())
             json.put(KEY_LYRICS_BG_SIZE, module.lyricBgSizeSp.toDouble())
@@ -172,6 +174,9 @@ object SettingsBackup {
             }
             if (obj.has(KEY_LYRICS_ONLINE)) {
                 ModuleBridge.setLyricsOnline(context, obj.getBoolean(KEY_LYRICS_ONLINE))
+            }
+            if (obj.has(KEY_LYRICS_PLACEHOLDER)) {
+                ModuleBridge.setLyricsPlaceholder(context, obj.getBoolean(KEY_LYRICS_PLACEHOLDER))
             }
             if (obj.has(KEY_LYRICS_ALIGN)) {
                 ModuleBridge.setLyricsAlign(context, obj.getInt(KEY_LYRICS_ALIGN))

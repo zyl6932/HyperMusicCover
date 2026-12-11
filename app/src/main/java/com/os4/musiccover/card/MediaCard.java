@@ -275,14 +275,23 @@ public final class MediaCard {
         // On the card's progress, so it comes and goes with the restyle - including the exit,
         // where cover mode is already off but the card is still fading back. Not in a capture
         // for the preview, and not in the AOD: that is a smaller stand-in card with no taps.
-        boolean pageBtn = Settings.MC_PAGE_BUTTON.on() && onKeyguard && !Main.sCardForced
-                && Settings.LYRICS.on() && LockLyrics.hasLyrics()
+        // A pure-music track has no page of its own unless the placeholder switch shows the
+        // notice; with that off the player's own button (QQ Music's "词") stays where it was.
+        // Every other track keeps the old rule: MC_PAGE_BUTTON and hasLyrics().
+        boolean lyricOwner = onKeyguard && !Main.sCardForced && Settings.LYRICS.on()
                 && Main.screenOnCached() && ClockCollapse.phase() != ClockCollapse.Phase.AOD;
+        boolean placeholderPage = Settings.LYRIC_SHOW_PLACEHOLDER.on() && LockLyrics.placeholderOnly();
+        boolean pageBtn = lyricOwner
+                && (placeholderPage || (Settings.MC_PAGE_BUTTON.on() && LockLyrics.hasLyrics()));
         // Which page it would go to. Asked of the lyrics' own intent while cover mode is on, so
         // the icon flips with the tap rather than when the lyric view has finished fading; held
         // through the exit like the thumbnail's exception above.
         boolean onLyrics = Main.sCoverMode ? LockLyrics.wantsAttached() : CardArt.sLyricUp;
-        CardPageButton.apply(card, pageBtn ? p : 0f, onLyrics, (TextView) sCardTitle);
+        // 保留壁纸 has no card restyle to ride: its progress is the veil's, which is gone on the
+        // lyric page. The button lives on the card there, so it stays at full strength rather
+        // than fading out with a progress that does not describe it.
+        float btnP = !pageBtn ? 0f : Main.keepsWallpaper() ? 1f : p;
+        CardPageButton.apply(card, btnP, onLyrics, (TextView) sCardTitle);
         if (onKeyguard && !Main.sCardForced) sampleCardRect(card, p);
     }
 

@@ -130,6 +130,8 @@ public final class SettingSpec {
     public static final SettingSpec LYRIC_TRANS = bool("lyrictrans", true);
     public static final SettingSpec LYRIC_ROMA = bool("lyricroma", false);
     public static final SettingSpec LYRIC_ONLINE = bool("lyriconline", true);
+    /** Show the player's "no lyrics / pure music" line instead of leaving the lyric page blank. */
+    public static final SettingSpec LYRIC_SHOW_PLACEHOLDER = bool("lyricplaceholder", false);
     /** 0 left, 1 centre, 2 right. */
     public static final SettingSpec LYRIC_ALIGN = integer("lyricalign", 0, 0, 2);
     /** The lead's, the translation's and the backing vocal's size, in sp. */

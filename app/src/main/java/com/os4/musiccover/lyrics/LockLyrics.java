@@ -397,6 +397,15 @@ public final class LockLyrics {
                 || (sLoading && sHadLyrics);
     }
 
+    /**
+     * Whether the only lyrics on hand are the player's "no lyrics" notice. Such a track has no
+     * page of its own to switch to unless the placeholder switch says it may be shown; the card
+     * uses this to decide about its page button rather than treating it as a normal lyric song.
+     */
+    public static boolean placeholderOnly() {
+        return !sLines.isEmpty() && LyricSource.placeholderLines(sLines);
+    }
+
     /** Whether the last settled answer - not one still loading - had lines. See hasLyrics(). */
     private static boolean sHadLyrics;
 
@@ -1068,7 +1077,7 @@ public final class LockLyrics {
      * lyric takes its place. Not when what is up already came from the player's own session, its
      * file, or either bridge: a re-run would only find that again.
      */
-    static void onProviderLyrics() {
+    public static void onProviderLyrics() {
         Main.main().post(() -> {
             if (!Settings.LYRICS.on() || sDemo || sKey.isEmpty() || sController == null) return;
             if (!sLines.isEmpty() && (sSource == LyricSource.SRC_LYRIC_INFO

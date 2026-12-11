@@ -170,6 +170,7 @@ public final class ModuleState {
             setting(Settings.AOD_SMALL),
             setting(Settings.LYRIC_ROMA),
             setting(Settings.LYRIC_ONLINE),
+            setting(Settings.LYRIC_SHOW_PLACEHOLDER),
             setting(Settings.LYRIC_ALIGN),
             // lyricmaxlines is not read: every overlapping line is lit, see LyricFocus.
             setting(Settings.LYRIC_STYLE),
