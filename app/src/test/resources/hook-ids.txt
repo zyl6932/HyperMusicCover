@@ -22,6 +22,7 @@ amap.share.biz_begin_with_data
 amap.share.biz_end
 amap.share.send_message
 amap.transit.cancel
+amap.transit.cancel_all
 amap.transit.new_intent
 amap.transit.notify
 amap.transit.resume

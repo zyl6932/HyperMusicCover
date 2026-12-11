@@ -241,6 +241,15 @@
     <string name="features_transit_title">Proactive intelligence</string>
     <string name="features_transit_summary">Proactive, thoughtful service~</string>
     <string name="transit_enabled">Subway trips on the island</string>
+    <string name="transit_wait_cd_title">Countdown in waiting capsule</string>
+    <string name="transit_wait_cd_summary">Show minutes on the left when on, or destination direction when off</string>
+    <string name="transit_showcase_title">Island walkthrough</string>
+    <string name="transit_showcase_summary">Step through bus, subway and transfer cards</string>
+    <string name="transit_showcase_progress">Step %1$d/%2$d · %3$s</string>
+    <string name="transit_showcase_start">Start</string>
+    <string name="transit_showcase_next">Next</string>
+    <string name="transit_showcase_stop">End</string>
+    <string name="transit_showcase_unreached">Amap did not answer — open Amap and check its LSPosed scope</string>
     <string name="commute_title">Subway commute</string>
     <string name="commute_learn">Learn commutes</string>
     <string name="commute_learn_summary">Kept on this phone, deleted after 30 days</string>
