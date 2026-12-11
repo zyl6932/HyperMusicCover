@@ -84,8 +84,8 @@ internal object AmapTransitShare {
     /** An unchanged state is told SystemUI again this often (a restarted SystemUI asks anyway). */
     private const val KEEPALIVE_MS = 60_000L
 
-    /** 高德's own walking island, posted every second while its walking navigation runs. */
-    private const val WALK_ISLAND_STALE_MS = 5_000L
+    /** Grace window right after notify(1236) before querying NotificationManager.activeNotifications. */
+    private const val WALK_ISLAND_GRACE_MS = 2_000L
 
     private val worker: Handler = Handler(Gen.handlerThread("mc-transit").looper)
 
@@ -117,7 +117,9 @@ internal object AmapTransitShare {
     /** The end card waits on a subway's way out too (GaoDePtFinalDestCardManager's waitRideCode). */
     private var finalOnExit = false
 
+    @Volatile private var walkIslandPosted = false
     @Volatile private var walkIslandAt = 0L
+    private var lastWalkIslandUp = false
     /** 高德's walking navigation of the current walk, its last frame, and when that came. */
     private var walkMsg: JSONObject? = null
     private var walkMsgAt = 0L
@@ -196,15 +198,49 @@ internal object AmapTransitShare {
         }
     }
 
-    /** 高德's own walking island (1236) was posted, or taken down. */
-    fun walkIsland(posted: Boolean) {
-        val was = walkIslandUp()
-        walkIslandAt = if (posted) SystemClock.uptimeMillis() else 0L
-        if (was != walkIslandUp()) worker.post { update() }
+    /** Resolves whether Amap's native walking island (1236) is active, combining grace window and live NotificationManager state. */
+    internal fun resolveWalkIslandUp(
+        simulating: Boolean,
+        posted: Boolean,
+        sincePostedMs: Long,
+        systemActive: Boolean?,
+        graceMs: Long = WALK_ISLAND_GRACE_MS,
+    ): Boolean {
+        if (simulating) return false
+        if (posted && sincePostedMs in 0 until graceMs) return true
+        return systemActive ?: posted
     }
 
-    fun walkIslandUp(): Boolean =
-        !simulating && walkIslandAt != 0L && SystemClock.uptimeMillis() - walkIslandAt < WALK_ISLAND_STALE_MS
+    /** Avoids skipping identical transit entities when native walk-island yield state changed. */
+    internal fun shouldSkipTell(
+        entity: String?,
+        lastSent: String?,
+        now: Long,
+        lastSentAt: Long,
+        walkIslandUp: Boolean,
+        lastWalkIslandUp: Boolean,
+        keepaliveMs: Long = KEEPALIVE_MS,
+    ): Boolean = entity != null &&
+        entity == lastSent &&
+        walkIslandUp == lastWalkIslandUp &&
+        now - lastSentAt < keepaliveMs
+
+    /** 高德's own walking island (1236) was posted, or taken down. */
+    fun walkIsland(posted: Boolean) {
+        val wasPosted = walkIslandPosted
+        val wasUp = walkIslandUp()
+        walkIslandPosted = posted
+        walkIslandAt = if (posted) SystemClock.uptimeMillis() else 0L
+        if (wasPosted != posted || wasUp != walkIslandUp()) worker.post { update() }
+    }
+
+    fun walkIslandUp(): Boolean {
+        val sincePosted = if (walkIslandAt != 0L) SystemClock.uptimeMillis() - walkIslandAt else -1L
+        val systemActive = AmapTransitIsland.isNativeWalkNotificationActive(AmapImmerse.context())
+        return resolveWalkIslandUp(simulating, walkIslandPosted, sincePosted, systemActive)
+    }
+
+    fun isSimulating(): Boolean = simulating
 
     /** 高德's walking navigation of a walk of this trip is running (its channel 101). */
     private fun walkNaviUp(): Boolean =
@@ -386,6 +422,7 @@ internal object AmapTransitShare {
         finalAt = 0L
         finalOnExit = false
         walkMsg = null
+        lastWalkIslandUp = false
         nearLeg = -1
         lastHeard = ""
         countLeg = -1
@@ -456,7 +493,7 @@ internal object AmapTransitShare {
             val tip = if (group != at) -1
                 else live?.optJSONObject("arriveRemind")?.optInt("tipType", -1) ?: -1
             // tipType 48: 高德 counting the leg as done (seen the moment a ride's card gave way).
-            val step = milestones.rideStatus(info.remain, at == n - 1, tip == 48, plan != null, now)
+            val step = milestones.rideStatus(info.remain, at == n - 1, tip == 48, plan != null, now, tip)
             status = step.status
             wake = step.wakeAt
             // The last ride's end card was set going, and the ride is plainly still under way: two
@@ -523,32 +560,35 @@ internal object AmapTransitShare {
         // its stop count belongs to that leg only: on a walk it counts something else.
         val group = live?.optJSONObject("locationData")?.optInt("groupIndex", -1) ?: -1
         val where = if (group == at) live?.optJSONObject("arriveRemind") else null
-        val loc = if (c != null && index(c) == at) c.optJSONObject("location") else null
+        val sameCard = c != null && index(c) == at
+        val loc = if (sameCard) c.optJSONObject("location") else null
         val bus = !subway(caps, at, plan)
         val cardCount = loc?.optInt("remainStations", -1) ?: -1
         val liveCount = where?.optInt("remainStopNum", -1) ?: -1
-        val said = if (c == null) -1
+        val said = if (!sameCard) -1
             else Regex("(\\d+)\\s*站").find(AmapTransitEntity.sentence(c))?.groupValues?.get(1)?.toIntOrNull() ?: -1
         val cur = where?.optString("curStopName").orEmpty().replace(" ", "").trim()
         val seg = plan?.optJSONArray("segmentlist")?.optJSONObject(rideNumber(caps, at))
         val total = (seg?.optJSONArray("via_st_list")?.length() ?: -1) + 1
+        val named = byName(seg, cur)
+        val validSaid = if (said > 0 && (total <= 0 || said <= total)) said else -1
+        val validNamed = if (named > 0 && (total <= 0 || named <= total)) named else -1
         // The card's count believed only once 高德 has shown it is about this ride ([countLeg]).
         if (firstCountLeg != at) {
             firstCountLeg = at
             firstCount = cardCount
         } else if (cardCount != firstCount) countLeg = at
-        if (where != null) countLeg = at
+        if (liveCount >= 0 || validSaid > 0 || validNamed > 0) countLeg = at
         val believed = countLeg == at || total <= 0
         // A bus counts its own stops more finely than the card; a subway's card is its own count.
         // Not yet believed, the ride is all ahead of it, as the plan has it.
-        val counted = if (believed) listOf(if (bus) liveCount else cardCount, cardCount, liveCount, said)
-            .firstOrNull { it >= 0 } else total
-        // No count at all: 0 only once the ride has been counted - seen first with none, it is the
-        // plan's whole ride rather than its end.
-        val remain = counted ?: if (milestones.counted || total <= 0) 0 else total
+        val pct = loc?.optDouble("persent", -1.0) ?: -1.0
+        val remain = AmapTransitMilestones.resolveRemain(
+            bus, total, cardCount, liveCount, said, named, pct, believed, milestones.counted,
+        )
         // Every count 高德 gives, and the one its stop name implies (named), once per change: the
         // island ran a stop ahead early in a subway ride (user, 10-13) - which count moved first.
-        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=${byName(seg, cur)}" +
+        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=$named" +
             if (believed) "" else " (card not yet believed)"
         if (heard != lastHeard) {
             lastHeard = heard
@@ -722,9 +762,11 @@ internal object AmapTransitShare {
     /** Passes the entity on; the same one again only once KEEPALIVE_MS has gone. */
     private fun tell(entity: String?, status: String) {
         val now = SystemClock.uptimeMillis()
-        if (entity != null && entity == lastSent && now - lastSentAt < KEEPALIVE_MS) return
+        val walkUp = walkIslandUp()
+        if (shouldSkipTell(entity, lastSent, now, lastSentAt, walkUp, lastWalkIslandUp)) return
         lastSent = entity
         lastSentAt = now
+        lastWalkIslandUp = walkUp
         if (status != lastStatus) Xp.log(TAG + "status " + lastStatus.ifEmpty { "-" } + " -> " +
             status.ifEmpty { if (entity == null) "end" else "walk" })
         lastStatus = status
