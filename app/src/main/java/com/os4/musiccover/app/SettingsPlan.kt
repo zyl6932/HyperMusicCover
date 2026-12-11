@@ -42,6 +42,7 @@ internal object SettingsPlan {
         SettingSpec.LYRIC_TRANS,
         SettingSpec.LYRIC_ROMA,
         SettingSpec.LYRIC_ONLINE,
+        SettingSpec.LYRIC_SHOW_PLACEHOLDER,
         SettingSpec.LYRIC_ALIGN,
         SettingSpec.LYRIC_SIZE,
         SettingSpec.LYRIC_BG_SIZE,

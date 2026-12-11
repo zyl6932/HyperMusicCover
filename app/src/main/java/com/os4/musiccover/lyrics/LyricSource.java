@@ -535,6 +535,20 @@ public final class LyricSource {
         return any;
     }
 
+    /**
+     * The placeholder lines of [lines], without the credits a payload may put beside them: what
+     * is kept as a fallback is shown as the lyric, and "作词: ..." is not one.
+     */
+    private static List<LyricLine> placeholderOnly(List<LyricLine> lines) {
+        List<LyricLine> kept = new java.util.ArrayList<>(lines.size());
+        for (LyricLine l : lines) {
+            if (l.text != null && placeholder(l.text)) {
+                kept.add(l);
+            }
+        }
+        return kept;
+    }
+
     /** "作词: ...", "Composer：...": a short name for a role, then a colon. */
     private static final java.util.regex.Pattern CREDIT =
             java.util.regex.Pattern.compile("^[^:：]{1,16}[:：]");
@@ -947,8 +961,25 @@ public final class LyricSource {
                 // not that the song has no words. Dropped, and the search goes on: taken as a
                 // catalogue's verdict it stopped a streaming player's .lrc being read (花海,
                 // 2026-10-22). A file player's own file saying so is still believed, below.
+                //
+                // Kept aside while it does when the switch is on: with the catalogues off the
+                // placeholder was the only answer there was, and clearing it left the lyric page
+                // blank where the player had at least said the track is instrumental. Restored
+                // at the end only when nothing below found words, so a real lyric still wins.
                 if (r.source == SRC_LYRIC_INFO || r.source == SRC_LYRICON
                         || r.source == SRC_SUPERLYRIC) {
+                    if (Settings.LYRIC_SHOW_PLACEHOLDER.on() && r.fallback == null
+                            && placeholderLines(r.lines)) {
+                        // Only the placeholder lines themselves, not the credits that may sit
+                        // beside them: the fallback is shown as the lyric, and "作词: ..." is
+                        // not one.
+                        List<LyricLine> kept = placeholderOnly(r.lines);
+                        if (!kept.isEmpty()) {
+                            r.fallback = kept;
+                            r.fallbackSource = r.source;
+                            r.fallbackWhy = r.why;
+                        }
+                    }
                     dropPlaceholder(r);
                     dropUntimed(r);
                 }
@@ -974,6 +1005,14 @@ public final class LyricSource {
                 if (r.lines.isEmpty() && !files && !instrumental) {
                     local(ctx, controller, r);
                     dropUntimed(r);
+                }
+                // Nothing below answered: show the player's own "pure music" line rather than a
+                // blank lyric page. A real lyric found above or below still wins.
+                if (r.lines.isEmpty() && r.fallback != null) {
+                    r.lines = r.fallback;
+                    r.source = r.fallbackSource;
+                    r.why = join(join(r.why, r.fallbackWhy),
+                            "the placeholder kept: nothing else answered");
                 }
                 // A translation left on the line itself by its tag writer (#95) is hung on the
                 // line before anything reads it: borrow() must see it and not go and fetch a
@@ -1232,6 +1271,15 @@ public final class LyricSource {
         List<LyricLine> lines = java.util.Collections.emptyList();
         String why = "nothing to read";
         int source = SRC_NONE;
+        /**
+         * The "no lyrics" lines a session or bridge published, kept aside while the routes below
+         * are still asked. Shown only when none of them finds words, and only when the switch is
+         * on (Settings.LYRIC_SHOW_PLACEHOLDER): off, a song with nothing to sing keeps the cover
+         * instead of a line that is not sung.
+         */
+        List<LyricLine> fallback;
+        int fallbackSource = SRC_NONE;
+        String fallbackWhy;
     }
 
     /** The whole lookup, including the mirrors and a miss. Nothing is waited for past this. */
@@ -1381,6 +1429,16 @@ public final class LyricSource {
             // text, which the parsed rows keep but the account of them does not. Falls through
             // to the catalogues, which is where this song's lyric actually is.
             if (doc == null && placeholder(raw != null ? raw : text)) {
+                // Kept as a last resort when the switch is on, so the lyric page says the track
+                // is instrumental rather than showing nothing; the routes below are still asked.
+                if (Settings.LYRIC_SHOW_PLACEHOLDER.on()) {
+                    List<LyricLine> kept = placeholderOnly(LyricParse.parse(raw != null ? raw : text));
+                    if (!kept.isEmpty() && r.fallback == null) {
+                        r.fallback = kept;
+                        r.fallbackSource = SRC_LYRIC_INFO;
+                        r.fallbackWhy = "the session's lyricInfo says there are no lyrics";
+                    }
+                }
                 r.why = "the session's lyricInfo says there are no lyrics";
                 return;
             }

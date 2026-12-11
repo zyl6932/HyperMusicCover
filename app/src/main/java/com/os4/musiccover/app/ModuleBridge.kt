@@ -150,6 +150,8 @@ object ModuleBridge {
         val lyricsRoma: Boolean = SettingSpec.LYRIC_ROMA.defBool,
         /** Whether lyrics may be looked up on the network. On by default. */
         val lyricsOnline: Boolean = SettingSpec.LYRIC_ONLINE.defBool,
+        /** Show a "no lyrics" line from the player instead of an empty lyric page. */
+        val lyricsPlaceholder: Boolean = SettingSpec.LYRIC_SHOW_PLACEHOLDER.defBool,
         /** Where the lines settle in their column: 0 left, 1 centre, 2 right. */
         val lyricsAlign: Int = SettingSpec.LYRIC_ALIGN.defInt,
         /** The lyric band's height as a share of the room between the clock and the card. */
@@ -608,6 +610,10 @@ object ModuleBridge {
     fun setLyricsOnline(context: Context, on: Boolean) =
         setting(context, SettingSpec.LYRIC_ONLINE, on) {
             send(context, "lyriconline") { putExtra("on", on) }
+        }
+    fun setLyricsPlaceholder(context: Context, on: Boolean) =
+        setting(context, SettingSpec.LYRIC_SHOW_PLACEHOLDER, on) {
+            send(context, "lyricplaceholder") { putExtra("on", on) }
         }
 
     fun setLyricsAlign(context: Context, mode: Int) =
@@ -1173,6 +1179,7 @@ object ModuleBridge {
             aodBigClock = !b.bool(SettingSpec.AOD_SMALL),
             lyricsRoma = b.bool(SettingSpec.LYRIC_ROMA),
             lyricsOnline = b.bool(SettingSpec.LYRIC_ONLINE),
+            lyricsPlaceholder = b.bool(SettingSpec.LYRIC_SHOW_PLACEHOLDER),
             lyricsAlign = b.int(SettingSpec.LYRIC_ALIGN),
             lyricFill = b.real(SettingSpec.LYRIC_FILL),
             lyricPos = b.real(SettingSpec.LYRIC_POS),
