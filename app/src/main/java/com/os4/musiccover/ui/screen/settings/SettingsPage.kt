@@ -30,6 +30,7 @@ import com.os4.musiccover.BuildConfig
 import com.os4.musiccover.LauncherIcon
 import com.os4.musiccover.app.AboutActivity
 import com.os4.musiccover.app.DonateActivity
+import com.os4.musiccover.app.HelpActivity
 import com.os4.musiccover.app.LocaleHelper
 import com.os4.musiccover.LogLevel
 import com.os4.musiccover.app.LsposedService
@@ -263,6 +264,16 @@ fun SettingsPageView(
                         onClick = {
                             context.startActivity(Intent(context, AboutActivity::class.java))
                         }
+                    )
+                    // The help page is about the modules this one reads lyrics through, which
+                    // is still the app itself rather than a feature switch - hence the same card,
+                    // between the version and the donation row.
+                    ArrowPreference(
+                        title = stringResource(R.string.help_title),
+                        summary = stringResource(R.string.help_home_summary),
+                        onClick = {
+                            context.startActivity(Intent(context, HelpActivity::class.java))
+                        },
                     )
                     // The donation row used to be the last card on the home page. It sits with
                     // the About row now, one card rather than two: both are about the app itself

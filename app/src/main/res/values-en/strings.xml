@@ -77,6 +77,17 @@
     <string name="about">More</string>
     <string name="about_source_code">Source Code</string>
     <string name="about_dependencies">Third Party Licenses</string>
+    <!-- The help page, reached from the version and donation rows on the settings page. -->
+    <string name="help_title">Help</string>
+    <string name="help_home_summary">Lyric sources and dependencies</string>
+    <string name="help_lyric_sources">Lyric Sources</string>
+    <string name="help_source_lyricon">Using Lyricon requires Lyricon Central and the LyricProvider for your music app. Enable the related modules, then restart SystemUI and the music app. If lyrics are missing, first check source and music-app version compatibility, then check that the required restart was completed.</string>
+    <string name="help_source_superlyric">Install and enable SuperLyric only. Restart the phone after first injection. If lyrics are missing, first check that it sent lyrics to the music app and that the versions are compatible.</string>
+    <string name="help_source_lyricinfo">LyricInfo is recommended because mainstream music apps usually do not output lyric metadata. It writes lyrics into system MediaSession metadata; skip it only when the music app provides that metadata itself.</string>
+    <string name="help_download_lyricon">Download Lyricon Central</string>
+    <string name="help_download_providers">Download LyricProvider</string>
+    <string name="help_download_superlyric">Download SuperLyric</string>
+    <string name="help_download_lyricinfo">Download LyricInfo</string>
     <string name="license_agpl">GNU AGPL v3.0</string>
     <string name="third_party_licenses_title">Third Party Licenses</string>
     <string name="about_credits">Credits</string>

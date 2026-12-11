@@ -78,6 +78,17 @@
     <string name="about">关于</string>
     <string name="about_source_code">项目地址</string>
     <string name="about_dependencies">第三方许可证</string>
+    <!-- The help page, reached from the version and donation rows on the settings page. -->
+    <string name="help_title">使用帮助</string>
+    <string name="help_home_summary">歌词源与依赖安装</string>
+    <string name="help_lyric_sources">歌词源</string>
+    <string name="help_source_lyricon">使用 Lyricon 取词时需要同时安装 Lyricon Central 和对应音乐软件的 LyricProvider。启用相关模块后，重启系统界面和音乐软件。如果没有歌词，先检查歌词提供器与音乐软件版本是否兼容，再确认是否完成重启。</string>
+    <string name="help_source_superlyric">只需要安装并启用 SuperLyric。首次注入后重启手机。如果没有歌词，先检查它是否向音乐软件传出了歌词，以及版本是否兼容。</string>
+    <string name="help_source_lyricinfo">建议安装 LyricInfo 模块，将歌词写入系统 MediaSession 元数据；如果音乐软件自身能够输出歌词元数据，则可以不安装。</string>
+    <string name="help_download_lyricon">下载 Lyricon Central</string>
+    <string name="help_download_providers">下载 LyricProvider</string>
+    <string name="help_download_superlyric">下载 SuperLyric</string>
+    <string name="help_download_lyricinfo">下载 LyricInfo</string>
     <string name="license_agpl">GNU AGPL v3.0</string>
     <string name="third_party_licenses_title">第三方许可证</string>
     <string name="about_credits">致谢</string>

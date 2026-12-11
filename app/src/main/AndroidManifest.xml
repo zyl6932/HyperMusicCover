@@ -113,6 +113,13 @@
             android:label="@string/tab_about"
             android:theme="@style/Theme.HyperMusicCover" />
 
+        <!-- The help page, opened from the settings page's About card. -->
+        <activity
+            android:name=".app.HelpActivity"
+            android:exported="false"
+            android:label="@string/help_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+
         <activity
             android:name=".app.LicenseActivity"
             android:exported="false"
