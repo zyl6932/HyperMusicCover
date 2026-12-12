@@ -25,6 +25,7 @@ import android.os.Looper;
 
 import com.os4.musiccover.immersive.ImmersiveHost;
 import com.os4.musiccover.island.MiniPlayerRuntime;
+import com.os4.musiccover.cover.NetEaseArt;
 import com.os4.musiccover.lyrics.AppleLyrics;
 import com.os4.musiccover.pickup.PickupIsland;
 import com.os4.musiccover.shade.ShadeLayer;
@@ -1107,6 +1108,9 @@ public final class HotReload {
     private static String probeClass(String proc) {
         if (AppleLyrics.PKG.equals(proc)) {
             return "com.apple.android.music.player.viewmodel.PlayerLyricsViewModel";
+        }
+        if (NetEaseArt.PKG.equals(proc) || (NetEaseArt.PKG + ":play").equals(proc)) {
+            return NetEaseArt.PKG + ".meta.MusicInfo";
         }
         if ("com.android.systemui".equals(proc)) {
             return "com.android.systemui.keyguard.KeyguardService";

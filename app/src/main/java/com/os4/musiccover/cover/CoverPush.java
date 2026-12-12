@@ -1519,6 +1519,74 @@ public final class CoverPush {
                 && !Main.sVideoWallpaper && !Main.keepsWallpaper() && MediaCard.sCardPresent;
     }
 
+    /** Warms or applies an artwork upgrade as soon as MediaSession metadata carries one. */
+    public static void onMetadata(android.media.MediaMetadata md) {
+        if (md == null || !Settings.COVER_FEATURE.on()) return;
+        if (!Main.sCoverMode && !(precomposeWanted() && Main.keyguardShowing())) return;
+        final String uri = AlbumArt.upgradeUri(md);
+        if (uri == null || ArtUri.readable(uri) == null) return;
+        Bitmap cached = ArtUri.peek(uri);
+        if (cached != null) {
+            int artLong = Math.max(cached.getWidth(), cached.getHeight());
+            if (Main.sCoverMode && sArtLong >= artLong
+                    && Main.sameTrack(sArtKey, Main.sTrackKey)) {
+                return;
+            }
+            onArtUriReady(uri);
+            return;
+        }
+        ArtUri.warm(uri, () -> onArtUriReady(uri));
+    }
+
+    /** Upgrades the active cover or precomposed file once a larger artwork URI finishes loading. */
+    static void onArtUriReady(final String uri) {
+        if (uri == null || !Settings.COVER_FEATURE.on()) return;
+        final Context ctx = Main.sAppCtx;
+        if (ctx == null) return;
+        Main.worker().post(() -> {
+            try {
+                if (!Settings.COVER_FEATURE.on()) return;
+                Bitmap highRes = ArtUri.peek(uri);
+                if (highRes == null || highRes.isRecycled()) return;
+                android.media.session.MediaController c = MediaCard.controllerFromCard(ctx);
+                if (c == null || c.getMetadata() == null) c = Main.pickController(ctx);
+                if (c == null) return;
+                android.media.MediaMetadata md = c.getMetadata();
+                if (md == null || !uri.equals(AlbumArt.upgradeUri(md))) return;
+
+                int artLong = Math.max(highRes.getWidth(), highRes.getHeight());
+                if (Main.sCoverMode) {
+                    String sessionKey = c.getPackageName() + "|"
+                            + md.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) + "|"
+                            + md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+                    if (sArtLong <= 0 || !Main.sameTrack(sArtKey, Main.sTrackKey)
+                            || !Main.sameTrack(sessionKey, Main.sTrackKey)
+                            || artLong <= sArtLong) {
+                        return;
+                    }
+                    int prevW = sArtW, prevH = sArtH;
+                    sArtPrint = artPrint(highRes);
+                    sArtW = highRes.getWidth();
+                    sArtH = highRes.getHeight();
+                    sArtLong = artLong;
+                    sArtKey = Main.sTrackKey;
+                    Main.sCtArt = android.os.SystemClock.uptimeMillis();
+                    Xp.log(Main.TAG + "upgrading cover " + prevW + "x" + prevH
+                            + " -> " + sArtW + "x" + sArtH);
+                    pushArtToWallpaper(ctx, true, highRes);
+                } else if (precomposeWanted() && Main.keyguardShowing()) {
+                    Bitmap cur = md.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART);
+                    if (cur == null || AlbumArt.isLarger(highRes.getWidth(),
+                            highRes.getHeight(), cur.getWidth(), cur.getHeight())) {
+                        precomposeAsync(0L);
+                    }
+                }
+            } catch (Throwable t) {
+                Xp.w(Main.TAG + "art upgrade failed: " + t);
+            }
+        });
+    }
+
     public static void pushArtAsync(final boolean on, final boolean fresh) {
         final Context ctx = Main.sAppCtx;
         if (ctx == null) return;
