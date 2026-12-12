@@ -185,6 +185,9 @@ fun HomePageView(
         if (current) stale = withContext(Dispatchers.IO) {
             // The other processes' inert answer first: LSPosed lists them as up to date.
             LsposedService.refreshInert(context)
+            // A reload refused at install (the lock screen was up) is asked again first, so
+            // the card counts only what still needs a restart.
+            LsposedService.retryReloads(context, state.inert)
             LsposedService.staleSet(state.inert)
         }
     }

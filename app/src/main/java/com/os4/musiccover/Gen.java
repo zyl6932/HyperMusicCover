@@ -489,11 +489,7 @@ public final class Gen {
         for (PreDrawReg p : preDraws) {
             if (kept(dryRun, p)) continue;
             try {
-                if (p.view != null) {
-                    p.view.getViewTreeObserver().removeOnPreDrawListener(p.listener);
-                } else if (p.vto != null && p.vto.isAlive()) {
-                    p.vto.removeOnPreDrawListener(p.listener);
-                }
+                removePreDraw(p);
             } catch (Throwable ignored) {
             }
         }
@@ -502,7 +498,7 @@ public final class Gen {
         for (DrawReg d : draws) {
             if (kept(dryRun, d)) continue;
             try {
-                d.view.getViewTreeObserver().removeOnDrawListener(d.listener);
+                removeDraw(d);
             } catch (Throwable ignored) {
             }
         }
@@ -801,10 +797,11 @@ public final class Gen {
         }
     }
 
-    private record DrawReg(View view, ViewTreeObserver.OnDrawListener listener) {}
+    /** The view, or null for a call site that only holds the observer (then [vto]). */
+    private record DrawReg(View view, ViewTreeObserver vto, ViewTreeObserver.OnDrawListener listener) {}
 
     private static final class PreDrawReg {
-        /** The view, or null for a call site that only holds the observer (then [vto]). */
+        /** The view, or null for a call site that only holds the observer; [vto] is always the one added to. */
         final View view;
         final ViewTreeObserver vto;
         final ViewTreeObserver.OnPreDrawListener listener;
@@ -1315,19 +1312,63 @@ public final class Gen {
     /** Observes visibility after every pre-draw listener has finished. */
     public static void draw(View v, ViewTreeObserver.OnDrawListener l) {
         if (refused("a draw listener")) return;
-        v.getViewTreeObserver().addOnDrawListener(l);
-        draws.add(new DrawReg(v, l));
+        ViewTreeObserver vto = v.getViewTreeObserver();
+        vto.addOnDrawListener(l);
+        draws.add(new DrawReg(v, vto, l));
     }
 
     public static void undraw(View v, ViewTreeObserver.OnDrawListener l) {
-        v.getViewTreeObserver().removeOnDrawListener(l);
+        boolean recorded = false;
+        for (DrawReg r : draws) {
+            if (r.view == v && r.listener == l) {
+                removeDraw(r);
+                recorded = true;
+            }
+        }
+        if (!recorded) removeDraw(new DrawReg(v, null, l));
         draws.removeIf(r -> r.view == v && r.listener == l);
+    }
+
+    /**
+     * A view's observer is its window's only while the view is attached; detached, it answers
+     * a floating one of its own. Removed through the view alone, a listener added while it was
+     * attached stays on the window and runs on every frame from then on - a retired
+     * generation's included, past every hot reload (SpreadMotion's lead hold, 12% of SystemUI
+     * while the list was used, 2026-12-10). So the observer it was added to goes first, then
+     * the view's current one: a floating observer merged into the window's on attach is dead.
+     */
+    private static void removeDraw(DrawReg r) {
+        if (r.vto != null && r.vto.isAlive()) r.vto.removeOnDrawListener(r.listener);
+        if (r.view == null) return;
+        ViewTreeObserver now = r.view.getViewTreeObserver();
+        if (now != r.vto && now.isAlive()) now.removeOnDrawListener(r.listener);
+    }
+
+    /** As [removeDraw]. */
+    private static void removePreDraw(PreDrawReg r) {
+        if (r.vto != null && r.vto.isAlive()) r.vto.removeOnPreDrawListener(r.listener);
+        if (r.view == null) return;
+        ViewTreeObserver now = r.view.getViewTreeObserver();
+        if (now != r.vto && now.isAlive()) now.removeOnPreDrawListener(r.listener);
+    }
+
+    /** For a call site that keeps the observer itself, so removal reaches the tree it was added to. */
+    public static void draw(ViewTreeObserver vto, ViewTreeObserver.OnDrawListener l) {
+        if (refused("a draw listener")) return;
+        vto.addOnDrawListener(l);
+        draws.add(new DrawReg(null, vto, l));
+    }
+
+    public static void undraw(ViewTreeObserver vto, ViewTreeObserver.OnDrawListener l) {
+        vto.removeOnDrawListener(l);
+        draws.removeIf(r -> r.listener == l);
     }
 
     public static void preDraw(View v, ViewTreeObserver.OnPreDrawListener l) {
         if (refused("a pre-draw")) return;
-        v.getViewTreeObserver().addOnPreDrawListener(l);
-        preDraws.add(new PreDrawReg(v, null, l));
+        ViewTreeObserver vto = v.getViewTreeObserver();
+        vto.addOnPreDrawListener(l);
+        preDraws.add(new PreDrawReg(v, vto, l));
     }
 
     /** For a call site that holds the observer rather than the view it belongs to. */
@@ -1338,7 +1379,14 @@ public final class Gen {
     }
 
     public static void unpreDraw(View v, ViewTreeObserver.OnPreDrawListener l) {
-        v.getViewTreeObserver().removeOnPreDrawListener(l);
+        boolean recorded = false;
+        for (PreDrawReg r : preDraws) {
+            if (r.view == v && r.listener == l) {
+                removePreDraw(r);
+                recorded = true;
+            }
+        }
+        if (!recorded) removePreDraw(new PreDrawReg(v, null, l));
         preDraws.removeIf(r -> r.view == v && r.listener == l);
     }
 
