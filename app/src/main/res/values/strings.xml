@@ -216,6 +216,13 @@
     <string name="lyrics_align_left">居左</string>
     <string name="lyrics_align_center">居中</string>
     <string name="lyrics_align_right">居右</string>
+    <string name="lyrics_pad_landscape">Pad 横屏适配</string>
+    <string name="lyrics_pad_landscape_summary">平板横屏时启用左右分栏布局，关闭则使用原布局</string>
+    <string name="lyrics_pad_side">Pad 横屏歌词位置</string>
+    <string name="lyrics_pad_side_left">左侧</string>
+    <string name="lyrics_pad_side_right">右侧</string>
+    <string name="lyrics_pad_expand">扩大歌词上下区域</string>
+    <string name="lyrics_pad_expand_summary">不再受时钟顶部与通知底部的对齐限制，保留屏幕上下舒适留白</string>
     <string name="lyrics_hdr">HDR 高光歌词</string>
     <string name="lyrics_hdr_unsupported">此屏幕不支持 HDR</string>
     <string name="lyrics_keep_on">播放歌词时屏幕常亮</string>

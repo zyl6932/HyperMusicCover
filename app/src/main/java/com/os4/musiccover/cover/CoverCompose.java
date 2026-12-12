@@ -1,5 +1,6 @@
 package com.os4.musiccover.cover;
 
+import com.os4.musiccover.PadLayout;
 import com.os4.musiccover.Xp;
 import android.graphics.Bitmap;
 
@@ -141,17 +142,24 @@ public final class CoverCompose {
      * Center-cropping a square cover into a 1200x2608 screen instead zooms ~5x and throws most
      * of the artwork away - on the Lover cover it cut the face in half.
      *
-     * bias places the sharp band in the leftover vertical space: 0 flush with the top, 0.5
-     * centred, 1 flush with the bottom. Centred is what the media card covers, so the default
-     * sits above that.
+     * On landscape screens (and mismatched wallpaper texture aspect ratios), fits the sharp
+     * artwork cleanly inside the visible viewport so neither portrait nor landscape covers get
+     * stretched past screen bounds, and fills remaining margins on both axes with mirrored blur.
      */
     public static Bitmap composeWallpaper(final Bitmap src, final int w, int h, float bias) {
-        final float coverH = src.getHeight() * (w / (float) src.getWidth());
-        if (bias < 0f) bias = 0f;
-        if (bias > 1f) bias = 1f;
-        final float top = (h - coverH) * bias;
+        return composeWallpaper(src, w, h, w, h, bias);
+    }
 
-        Bitmap bg = mirroredBackground(src, w, h, bias);
+    /** Variant that knows the screen viewport dimensions separately from texture dimensions. */
+    public static Bitmap composeWallpaper(final Bitmap src, final int w, final int h,
+                                          final int viewportW, final int viewportH, float bias) {
+        final float[] rect = new float[4];
+        if (!sharpBandRect(src.getWidth(), src.getHeight(), w, h, viewportW, viewportH, bias, rect)) {
+            return full(w, h, cv -> {});
+        }
+        final float left = rect[0], top = rect[1], bandW = rect[2], bandH = rect[3];
+
+        Bitmap bg = mirroredBackground(src, w, h, left, top, bandW, bandH);
         final Bitmap blurred = blur(bg, 48, 4, 3);
         if (blurred != bg) bg.recycle();
         try {
@@ -162,17 +170,30 @@ public final class CoverCompose {
                 p.setColorFilter(WASH);
                 cv.drawBitmap(blurred, null, new android.graphics.RectF(0, 0, w, h), p);
                 p.setColorFilter(null);
-                drawBand(cv, src, w, Math.round(coverH), Math.round(top),
-                        Math.min(240, Math.round(coverH / 4f)), p);
+                drawBand(cv, src, w, h, Math.round(left), Math.round(top),
+                        Math.max(1, Math.round(bandW)), Math.max(1, Math.round(bandH)), p);
             });
         } finally {
             blurred.recycle();
         }
     }
 
+    /**
+     * Computes [left, top, width, height] in canvas pixels for the sharp cover inside a
+     * (canvasW x canvasH) wallpaper texture that Android CENTER_CROP-displays on (viewportW x viewportH).
+     */
+    public static boolean sharpBandRect(int srcW, int srcH, int canvasW, int canvasH,
+                                        int viewportW, int viewportH, float bias, float[] out) {
+        return PadLayout.coverBandRect(srcW, srcH, canvasW, canvasH, viewportW, viewportH, bias, out);
+    }
+
     /** Card mode uses the same mirrored, softened artwork as the full-cover backdrop. */
     public static Bitmap cardBackground(Bitmap src, int w, int h) {
-        Bitmap backdrop = mirroredBackground(src, w, h, 0.5f);
+        float[] rect = new float[4];
+        if (!sharpBandRect(src.getWidth(), src.getHeight(), w, h, w, h, 0.5f, rect)) {
+            return full(w, h, cv -> {});
+        }
+        Bitmap backdrop = mirroredBackground(src, w, h, rect[0], rect[1], rect[2], rect[3]);
         Bitmap soft = blur(backdrop, 48, 4, 3);
         try {
             return full(w, h, cv -> {
@@ -214,91 +235,92 @@ public final class CoverCompose {
      * frostedFor(), which is the whole reason that copy no longer costs more than the
      * composition it follows.
      */
-    private static Bitmap mirroredBackground(Bitmap src, int w, int h, float bias) {
-        float coverH = src.getHeight() * (w / (float) src.getWidth());
-        float top = (h - coverH) * bias;
+    private static Bitmap mirroredBackground(Bitmap src, int w, int h,
+                                             float left, float top, float bandW, float bandH) {
         int bw = Math.max(1, w / 4), bh = Math.max(1, h / 4);
-        float k = bw / (float) w;
+        float kx = bw / (float) w, ky = bh / (float) h;
         // Floored at a pixel: a panorama's band is a fraction of a row, and the loop below counts
         // copies of it.
-        float cH = Math.max(1f, coverH * k), tp = top * k;
+        float cW = Math.max(1f, bandW * kx), cH = Math.max(1f, bandH * ky);
+        float lp = left * kx, tp = top * ky;
         Bitmap bg = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         android.graphics.Canvas bc = new android.graphics.Canvas(bg);
         android.graphics.Paint p = new android.graphics.Paint(
                 android.graphics.Paint.FILTER_BITMAP_FLAG);
-        bc.drawBitmap(src, null, new android.graphics.RectF(0, tp, bw, tp + cH), p);
-        // One mirrored copy each way is what this was, and it covers the background only while
-        // the band is a large part of the screen: a square cover puts it at 1200 of 2608 and the
-        // copy reaches both edges. A LANDSCAPE cover does not. Measured on a 960x539 artwork at
-        // the default bias: the band is 674px, the single copy below it ends at 2057, and the
-        // last 551 rows were never painted at all - the blur came out with a black bottom fifth.
-        // The mirror is periodic with 2*coverH either way, so this draws the same picture,
-        // continued until the background runs out.
-        int tiles = Math.min(64, (int) Math.ceil(bh / cH) + 1);
-        for (int i = 1; i <= tiles; i++) {
-            boolean flip = (i % 2) == 1;
-            drawTile(bc, src, bw, cH, tp + i * cH, flip, p);
-            drawTile(bc, src, bw, cH, tp - i * cH, flip, p);
+        // Mirror across both X and Y so landscape/padded artworks tile seamlessly in all directions.
+        int xTiles = (lp <= 0.5f && lp + cW >= bw - 0.5f)
+                ? 0 : Math.min(32, (int) Math.ceil(bw / cW) + 1);
+        int yTiles = (tp <= 0.5f && tp + cH >= bh - 0.5f)
+                ? 0 : Math.min(64, (int) Math.ceil(bh / cH) + 1);
+        for (int ix = -xTiles; ix <= xTiles; ix++) {
+            boolean flipX = (Math.abs(ix) % 2) == 1;
+            float x = lp + ix * cW;
+            if (x > bw || x + cW < 0f) continue;
+            for (int iy = -yTiles; iy <= yTiles; iy++) {
+                boolean flipY = (Math.abs(iy) % 2) == 1;
+                float y = tp + iy * cH;
+                if (y > bh || y + cH < 0f) continue;
+                drawTile(bc, src, cW, cH, x, y, flipX, flipY, p);
+            }
         }
         return bg;
     }
 
     /**
-     * One mirrored copy of the artwork, cH tall with its top edge at y, clipped to the canvas.
-     *
-     * `flip` alternates down the strip, and that is what makes it a mirror rather than a repeat:
-     * every copy is the reflection of the one before it, so the rows either side of a seam are
-     * the same row of the artwork and the join is continuous by construction. Drawing it as a
-     * translate to the tile's own bottom edge plus a vertical scale of -1, into a destination
-     * rect that starts at this canvas's origin, is the same transform the one-copy version used
-     * for both of the copies it drew.
+     * One mirrored copy of the artwork, cW x cH with its top-left at (x, y), clipped to the canvas.
      */
-    private static void drawTile(android.graphics.Canvas cv, Bitmap src, int bw, float cH,
-                                 float y, boolean flip, android.graphics.Paint p) {
-        if (y > cv.getHeight() || y + cH < 0f) return;
-        if (!flip) {
-            cv.drawBitmap(src, null, new android.graphics.RectF(0, y, bw, y + cH), p);
+    private static void drawTile(android.graphics.Canvas cv, Bitmap src, float cW, float cH,
+                                 float x, float y, boolean flipX, boolean flipY,
+                                 android.graphics.Paint p) {
+        if (!flipX && !flipY) {
+            cv.drawBitmap(src, null, new android.graphics.RectF(x, y, x + cW, y + cH), p);
             return;
         }
         cv.save();
-        cv.translate(0, y + cH);
-        cv.scale(1f, -1f);
-        cv.drawBitmap(src, null, new android.graphics.RectF(0, 0, bw, cH), p);
+        cv.translate(flipX ? x + cW : x, flipY ? y + cH : y);
+        cv.scale(flipX ? -1f : 1f, flipY ? -1f : 1f);
+        cv.drawBitmap(src, null, new android.graphics.RectF(0f, 0f, cW, cH), p);
         cv.restore();
     }
 
     /**
-     * The artwork at full width and its own aspect, `bandH` rows from row `top`, with the top
-     * and bottom `feather` rows faded out - drawn straight onto the composition in one pass.
-     *
-     * Masking a layer is what this replaced first, and it put a one-pixel line along the band's
-     * top edge: the layer began at a fractional `top`, the mask rect over it was snapped to whole
-     * pixels by a different rule, and the band's first row landed on the background at full
-     * strength. Then the band was its own 1200x1200 bitmap with the ramp in its pixels - right,
-     * but a 5.7MB allocation and two more passes on every cover. Here the ramp is the alpha of
-     * the shader that draws the artwork, and the band starts on a whole row, so its first row
-     * still has nothing to show and there is no fractional bound for anything to disagree about.
+     * The artwork at its aspect, `bandW x bandH` at `(left, top)`, with feathered seams wherever
+     * the band meets blurred padding on top/bottom or left/right.
      */
-    private static void drawBand(android.graphics.Canvas cv, Bitmap src, int w, int bandH,
-                                 int top, int feather, android.graphics.Paint p) {
+    private static void drawBand(android.graphics.Canvas cv, Bitmap src, int canvasW, int canvasH,
+                                 int left, int top, int bandW, int bandH,
+                                 android.graphics.Paint p) {
         android.graphics.BitmapShader art = new android.graphics.BitmapShader(src,
                 android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
         android.graphics.Matrix m = new android.graphics.Matrix();
-        m.setScale(w / (float) src.getWidth(), bandH / (float) src.getHeight());
-        m.postTranslate(0f, top);
+        m.setScale(bandW / (float) src.getWidth(), bandH / (float) src.getHeight());
+        m.postTranslate(left, top);
         art.setLocalMatrix(m);
         android.graphics.Shader shader = art;
-        if (feather > 0 && feather * 2 <= bandH) {
-            float f = feather / (float) bandH;
+        boolean featherVert = top > 0 || top + bandH < canvasH;
+        int featherY = Math.min(240, Math.round(bandH / 4f));
+        if (featherVert && featherY > 0 && featherY * 2 <= bandH) {
+            float f = featherY / (float) bandH;
             android.graphics.LinearGradient ramp = new android.graphics.LinearGradient(
                     0f, top, 0f, top + bandH,
                     new int[]{0x00000000, 0xFF000000, 0xFF000000, 0x00000000},
                     new float[]{0f, f, 1f - f, 1f}, android.graphics.Shader.TileMode.CLAMP);
-            shader = new android.graphics.ComposeShader(art, ramp,
+            shader = new android.graphics.ComposeShader(shader, ramp,
+                    android.graphics.PorterDuff.Mode.DST_IN);
+        }
+        boolean featherHoriz = left > 0 || left + bandW < canvasW;
+        int featherX = Math.min(240, Math.round(bandW / 4f));
+        if (featherHoriz && featherX > 0 && featherX * 2 <= bandW) {
+            float f = featherX / (float) bandW;
+            android.graphics.LinearGradient rampX = new android.graphics.LinearGradient(
+                    left, 0f, left + bandW, 0f,
+                    new int[]{0x00000000, 0xFF000000, 0xFF000000, 0x00000000},
+                    new float[]{0f, f, 1f - f, 1f}, android.graphics.Shader.TileMode.CLAMP);
+            shader = new android.graphics.ComposeShader(shader, rampX,
                     android.graphics.PorterDuff.Mode.DST_IN);
         }
         p.setShader(shader);
-        cv.drawRect(0f, top, w, top + bandH, p);
+        cv.drawRect(left, top, left + bandW, top + bandH, p);
         p.setShader(null);
     }
 
@@ -338,7 +360,16 @@ public final class CoverCompose {
      * frosted cover is one stretch away (stretchFrosted) instead of a blur.
      */
     public static Bitmap frostedSmallFor(Bitmap src, int w, int h, float bias) {
-        Bitmap bg = mirroredBackground(src, w, h, bias);
+        return frostedSmallFor(src, w, h, w, h, bias);
+    }
+
+    public static Bitmap frostedSmallFor(Bitmap src, int w, int h,
+                                         int viewportW, int viewportH, float bias) {
+        float[] rect = new float[4];
+        if (!sharpBandRect(src.getWidth(), src.getHeight(), w, h, viewportW, viewportH, bias, rect)) {
+            return Bitmap.createBitmap(Math.max(1, w / 4), Math.max(1, h / 4), Bitmap.Config.ARGB_8888);
+        }
+        Bitmap bg = mirroredBackground(src, w, h, rect[0], rect[1], rect[2], rect[3]);
         Bitmap soft = blur(bg, 36, 3, 3);
         if (soft != bg) bg.recycle();
         return colouredFrost(soft, null);

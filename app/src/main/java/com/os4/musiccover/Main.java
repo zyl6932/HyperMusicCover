@@ -11,6 +11,7 @@ import com.os4.musiccover.clock.ClockViews;
 import com.os4.musiccover.cover.AlbumArt;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverCardStyle;
+import com.os4.musiccover.cover.CoverCompose;
 import com.os4.musiccover.cover.CoverMorphLayer;
 import com.os4.musiccover.cover.CoverMorphMotion;
 import com.os4.musiccover.cover.CoverMorphRoute;
@@ -3064,8 +3065,113 @@ public class Main extends XposedModule {
                 && !LockLyrics.lockScreenGone() && c != null && c.isShown();
     }
 
+    private static final int[] LOC_HALF_FLOOR = new int[2];
+    private static java.lang.ref.WeakReference<ViewGroup> sNotifStackRef;
+
+    /** Re-composes the cover when orientation changes between portrait and Pad landscape. */
+    public static void refreshCoverForOrientation() {
+        main().post(() -> {
+            if (sCoverMode) CoverPush.pushArtAsync(true, false);
+        });
+    }
+
+    /** Returns the lock screen's notification stack view group, cached across frames. */
+    public static ViewGroup notificationStack() {
+        ViewGroup cached = sNotifStackRef == null ? null : sNotifStackRef.get();
+        if (cached != null && cached.isAttachedToWindow()) return cached;
+        View c = sContainer;
+        if (c == null || !c.isAttachedToWindow()) return null;
+        View root = c.getRootView();
+        if (root == null) return null;
+        int id = c.getContext().getResources()
+                .getIdentifier("notification_stack_scroller", "id", "com.android.systemui");
+        View hit = id == 0 ? null : root.findViewById(id);
+        if (!(hit instanceof ViewGroup)) hit = findNotifStack(root, 0);
+        if (hit instanceof ViewGroup && hit.isAttachedToWindow()) {
+            sNotifStackRef = new java.lang.ref.WeakReference<>((ViewGroup) hit);
+            return (ViewGroup) hit;
+        }
+        return null;
+    }
+
+    private static View findNotifStack(View v, int depth) {
+        if (v == null || depth > 14) return null;
+        if (v instanceof ViewGroup && v.getClass().getName().endsWith("NotificationStackScrollLayout")) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findNotifStack(vg.getChildAt(i), depth + 1);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
     public static int screenWidth() {
+        View c = sContainer;
+        if (c != null) {
+            int w = c.getResources().getDisplayMetrics().widthPixels;
+            if (w > 0) sScreenW = w;
+        }
         return sScreenW;
+    }
+
+    /**
+     * Lowest screen Y available in the clock half on Pad landscape before hitting a visible
+     * notification row or media card; NaN when unobstructed.
+     */
+    public static float clockHalfFloorOnScreen(int sw, int sh, boolean clockOnRight) {
+        if (sw <= 0 || sh <= 0) return Float.NaN;
+        float floor = Float.NaN;
+        View card = MediaCard.sCardGuarded != null ? MediaCard.sCardGuarded : LockLyrics.card();
+        if (card != null && card.isShown() && card.isAttachedToWindow()
+                && card.getWidth() > 0 && card.getHeight() > 0) {
+            card.getLocationOnScreen(LOC_HALF_FLOOR);
+            int left = LOC_HALF_FLOOR[0];
+            int right = left + card.getWidth();
+            boolean overlaps = clockOnRight
+                    ? PadLayout.overlapsRightHalf(left, right, sw)
+                    : PadLayout.overlapsLeftHalf(left, right, sw);
+            if (overlaps) {
+                float top = LOC_HALF_FLOOR[1] + MiniPlayerRuntime.cardHeldDy(card);
+                if (top > sh * 0.25f && top <= sh) floor = top;
+            }
+        }
+        ViewGroup stack = notificationStack();
+        if (stack != null && stack.isShown()) {
+            for (int i = 0; i < stack.getChildCount(); i++) {
+                View child = stack.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f
+                        || child.getWidth() <= 0 || child.getHeight() <= 0) continue;
+                String cls = child.getClass().getName();
+                if (!cls.contains("ExpandableNotificationRow") && !cls.contains("MediaHeader")) {
+                    continue;
+                }
+                child.getLocationOnScreen(LOC_HALF_FLOOR);
+                int left = LOC_HALF_FLOOR[0];
+                int right = left + child.getWidth();
+                boolean overlaps = clockOnRight
+                        ? PadLayout.overlapsRightHalf(left, right, sw)
+                        : PadLayout.overlapsLeftHalf(left, right, sw);
+                if (overlaps) {
+                    float top = LOC_HALF_FLOOR[1];
+                    if (top > sh * 0.25f && top <= sh) {
+                        floor = Float.isNaN(floor) ? top : Math.min(floor, top);
+                    }
+                }
+            }
+        }
+        return floor;
+    }
+
+    /**
+     * Lowest screen Y available in the pure-lyrics half on Pad landscape. Notifications and the
+     * media card shift to the clock half, leaving the lyrics half unobstructed vertically.
+     */
+    public static float lyricHalfFloorOnScreen(int sw, int sh) {
+        return Float.NaN;
     }
 
     public static float coverCardMediaTop() {
@@ -3175,10 +3281,13 @@ public class Main extends XposedModule {
     public static CoverMorphMotion.Box coverMorphTarget(Bitmap art) {
         if (art == null || art.isRecycled()) return null;
         if (Settings.COVER_STYLE.get().mode == CoverCardStyle.FULL) {
-            if (sScreenW <= 0 || sScreenH <= 0 || art.getWidth() <= 0) return null;
-            float height = art.getHeight() * (sScreenW / (float) art.getWidth());
-            float top = (sScreenH - height) * Math.max(0f, Math.min(1f, Settings.BIAS.get()));
-            return new CoverMorphMotion.Box(0f, top, sScreenW, height);
+            int sw = screenWidth(), sh = screenHeight();
+            float[] rect = new float[4];
+            if (!CoverCompose.sharpBandRect(art.getWidth(), art.getHeight(), sw, sh, sw, sh,
+                    Settings.BIAS.get(), rect)) {
+                return null;
+            }
+            return new CoverMorphMotion.Box(rect[0], rect[1], rect[2], rect[3]);
         }
         ViewGroup layer = CoverPush.coverLayer();
         if (layer == null || layer.getWidth() <= 0 || layer.getHeight() <= 0) return null;
@@ -3193,10 +3302,26 @@ public class Main extends XposedModule {
                 mediaTop = cardXY[1];
             }
         }
-        CoverCardStyle.Rect r = Settings.COVER_STYLE.get().place(layer.getWidth(), layer.getHeight(),
-                layer.getResources().getDisplayMetrics().density,
-                ClockCollapse.contentBottomFor(layer) - xy[1],
-                ClockCollapse.unzoomY(layer, mediaTop) - xy[1]);
+        CoverCardStyle.Rect r = null;
+        android.util.DisplayMetrics dm = layer.getResources().getDisplayMetrics();
+        if (ClockCollapse.padSplit()) {
+            float[] padBand = new float[2];
+            float lyricFloor = ClockCollapse.unzoomY(layer,
+                    lyricHalfFloorOnScreen(dm.widthPixels, dm.heightPixels));
+            if (PadLayout.leftBandBounds(dm.heightPixels, dm.density,
+                    ClockCollapse.safeTopInset(layer), ClockCollapse.safeBottomInset(layer),
+                    lyricFloor, padBand)) {
+                r = Settings.COVER_STYLE.get().placeInHalf(layer.getWidth(), layer.getHeight(),
+                        dm.density, padBand[0] - xy[1], padBand[1] - xy[1],
+                        ClockCollapse.padLyricsOnRight());
+            }
+        }
+        if (r == null) {
+            r = Settings.COVER_STYLE.get().place(layer.getWidth(), layer.getHeight(),
+                    dm.density,
+                    ClockCollapse.contentBottomFor(layer) - xy[1],
+                    ClockCollapse.unzoomY(layer, mediaTop) - xy[1]);
+        }
         return r == null ? null : CoverMorphMotion.cardBox(xy[0] + r.x,
                 xy[1] + r.y, r.side, CoverCardLayer.renderedScale(layer),
                 CoverCardStyle.aspect(art.getWidth(), art.getHeight()));
@@ -3405,6 +3530,11 @@ public class Main extends XposedModule {
 
     /** The screen height the card readings are checked against. */
     public static int screenHeight() {
+        View c = sContainer;
+        if (c != null) {
+            int h = c.getResources().getDisplayMetrics().heightPixels;
+            if (h > 0) sScreenH = h;
+        }
         return sScreenH;
     }
 

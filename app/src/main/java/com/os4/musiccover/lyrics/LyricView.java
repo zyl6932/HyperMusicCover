@@ -3,6 +3,7 @@ import com.os4.musiccover.Settings;
 import com.os4.musiccover.card.MediaCard;
 import com.os4.musiccover.clock.ClockCollapse;
 import com.os4.musiccover.Main;
+import com.os4.musiccover.PadLayout;
 import com.os4.musiccover.Gen;
 import com.os4.musiccover.Xp;
 import android.content.Context;
@@ -272,6 +273,11 @@ final class LyricView extends View {
     private int wordPad;
     private final int blurPad;
     private float sidePx;
+    /** Width of the text column in the active layout, used for split-screen pivots. */
+    private int colWidth;
+    /** Reusable scratch buffers for Pad landscape split geometry (no per-frame allocations). */
+    private final float[] padColBounds = new float[2];
+    private final float[] padBandBounds = new float[2];
     /** The typography and width currently represented by the layouts and blur cache. */
     private LyricStyle layoutStyle;
 
@@ -315,11 +321,17 @@ final class LyricView extends View {
     private int wantTrans;
     /** The alignment pref the layout in the air is for; only meaningful with a version above. */
     private int wantAlign;
+    private boolean wantPadSplit;
+    private boolean wantPadRight;
     private LyricStyle wantStyle;
     /** The translation and romanisation switches the layout now in use was made under. */
     private int builtTrans = LockLyrics.BELOW_TRANS;
     /** The alignment pref the layout now in use was made under; see Settings.LYRIC_ALIGN. */
     private int builtAlign = LockLyrics.ALIGN_LEFT;
+    /** Whether the layout now in use was built for Pad landscape split mode. */
+    private boolean builtPadSplit;
+    /** Whether the layout now in use put lyrics on the right half in Pad landscape split mode. */
+    private boolean builtPadRight;
     /** Diagnostics: how long the last layout took on its thread. */
     private long layoutMs;
     /** From this distance on the blur is wide enough to be made at a quarter of the resolution. */
@@ -448,11 +460,23 @@ final class LyricView extends View {
     }
 
     private void applyPaintStyle(LyricStyle style) {
+        applyPaintStyle(style, builtPadSplit, builtPadRight);
+    }
+
+    private void applyPaintStyle(LyricStyle style, boolean padSplit, boolean padRight) {
         layoutStyle = style;
         textPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.sizeSp,
                 getResources().getDisplayMetrics());
         wordPad = (int) Math.ceil(glowPx * 1.6f + liftPx + textPx * GLOW_SWELL);
-        sidePx = style.sidePx(getWidth(), shortSide(), density, textPx);
+        int width = getWidth();
+        if (padSplit && PadLayout.lyricsColumn(width, style.sideDp, density, textPx,
+                padRight, padColBounds)) {
+            sidePx = padColBounds[0];
+            colWidth = Math.max(1, Math.round(padColBounds[1]));
+        } else {
+            sidePx = style.sidePx(width, shortSide(), density, textPx);
+            colWidth = Math.max(1, width - Math.round(2f * sidePx));
+        }
         paint.setTextSize(textPx);
         paint.setTypeface(Typeface.create(Typeface.DEFAULT, style.weight, false));
         transPaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
@@ -461,6 +485,16 @@ final class LyricView extends View {
         bgPaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 style.bgSizeSp, getResources().getDisplayMetrics()));
         bgPaint.setTypeface(Typeface.create(Typeface.DEFAULT, style.bgWeight, false));
+    }
+
+    /** Whether Pad landscape split mode (left lyrics, right big clock) is currently active. */
+    private boolean isPadSplit() {
+        return ClockCollapse.padSplit();
+    }
+
+    /** Horizontal centre of the active lyrics column, in this view's pixels. */
+    private float homeX() {
+        return builtPadSplit && colWidth > 0 ? sidePx + colWidth * 0.5f : getWidth() / 2f;
     }
 
     /**
@@ -606,6 +640,8 @@ final class LyricView extends View {
                 // The alignment is in the layout too, and asked for the same way: against what
                 // the layout in use was built with, not against the field.
                 || Settings.LYRIC_ALIGN.get() != builtAlign
+                || isPadSplit() != builtPadSplit
+                || (isPadSplit() && ClockCollapse.padLyricsOnRight() != builtPadRight)
                 || !Settings.LYRIC_STYLE.get().sameLayout(layoutStyle))
                 && (LockLyrics.wantsAttached() || show == 0f)) {
             if (layOut()) {
@@ -1120,7 +1156,7 @@ final class LyricView extends View {
                 float k = chainScaleY(host);
                 if (Math.abs(k - 1f) > 1e-3f) {
                     want = k;
-                    pivotX = getWidth() / 2f;
+                    pivotX = homeX();
                     pivotY = 0f;
                 }
             }
@@ -1303,7 +1339,7 @@ final class LyricView extends View {
     /** An arrival from the island: everything put on it, then sprung home. */
     private void popFrom(float[] onScreen) {
         getLocationOnScreen(loc);
-        popX.set(onScreen[0] - loc[0] - getWidth() / 2f);
+        popX.set(onScreen[0] - loc[0] - homeX());
         popY.set(onScreen[1] - loc[1] - homeY());
         popS.set(POP_SCALE_IN);
         popA.set(0f);
@@ -1318,7 +1354,7 @@ final class LyricView extends View {
     /** A departure into the island, from wherever the block is and at whatever speed. */
     private void popInto(long now, float[] onScreen) {
         getLocationOnScreen(loc);
-        popToX = onScreen[0] - loc[0] - getWidth() / 2f;
+        popToX = onScreen[0] - loc[0] - homeX();
         popToY = onScreen[1] - loc[1] - homeY();
         popOutAt = now;
         popMode = POP_OUT;
@@ -1564,13 +1600,25 @@ final class LyricView extends View {
         final int width = getWidth();
         final int transOn = LockLyrics.below();
         final int alignOn = Settings.LYRIC_ALIGN.get();
+        final boolean padSplit = isPadSplit();
+        final boolean padRight = ClockCollapse.padLyricsOnRight();
         final LyricStyle style = Settings.LYRIC_STYLE.get();
         final List<LyricLine> ls = LockLyrics.lines();
         if (!ls.isEmpty() && v == wantVersion && width == wantWidth && transOn == wantTrans
-                && alignOn == wantAlign && style.sameLayout(wantStyle)) return false;
+                && alignOn == wantAlign && padSplit == wantPadSplit && padRight == wantPadRight
+                && style.sameLayout(wantStyle)) return false;
         final float buildTextPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 style.sizeSp, getResources().getDisplayMetrics());
-        final float buildSidePx = style.sidePx(width, shortSide(), density, buildTextPx);
+        final float buildSidePx;
+        final int buildColW;
+        if (padSplit && PadLayout.lyricsColumn(width, style.sideDp, density, buildTextPx,
+                padRight, padColBounds)) {
+            buildSidePx = padColBounds[0];
+            buildColW = Math.max(1, Math.round(padColBounds[1]));
+        } else {
+            buildSidePx = style.sidePx(width, shortSide(), density, buildTextPx);
+            buildColW = Math.max(1, width - Math.round(2f * buildSidePx));
+        }
         // Copies, including the requested typography: the current paints keep drawing the old
         // layout until the replacement is ready. A rapid slider drag cannot mix both styles.
         final TextPaint p = new TextPaint(paint);
@@ -1590,27 +1638,32 @@ final class LyricView extends View {
             wantVersion = wantWidth = -1;
             wantTrans = transOn;
             wantAlign = alignOn;
+            wantPadSplit = padSplit;
+            wantPadRight = padRight;
             wantStyle = null;
-            apply(build(v, width, ls, p, bp, tp, transOn, alignOn, style,
-                    buildTextPx, buildSidePx));
+            apply(build(v, width, ls, p, bp, tp, transOn, alignOn, padSplit, padRight, style,
+                    buildTextPx, buildSidePx, buildColW));
             return true;
         }
         wantVersion = v;
         wantWidth = width;
         wantTrans = transOn;
         wantAlign = alignOn;
+        wantPadSplit = padSplit;
+        wantPadRight = padRight;
         wantStyle = style;
         layoutHandler().post(new Runnable() {
             @Override
             public void run() {
-                final Built b = build(v, width, ls, p, bp, tp, transOn, alignOn,
-                        style, buildTextPx, buildSidePx);
+                final Built b = build(v, width, ls, p, bp, tp, transOn, alignOn, padSplit,
+                        padRight, style, buildTextPx, buildSidePx, buildColW);
                 post(new Runnable() {
                     @Override
                     public void run() {
                         // Overtaken by a newer request: that one's answer is the one to wait for.
                         if (v != wantVersion || width != wantWidth || transOn != wantTrans
-                                || alignOn != wantAlign
+                                || alignOn != wantAlign || padSplit != wantPadSplit
+                                || padRight != wantPadRight
                                 || !style.sameLayout(wantStyle)) return;
                         wantVersion = wantWidth = -1;
                         wantStyle = null;
@@ -1619,6 +1672,8 @@ final class LyricView extends View {
                         if (v != LockLyrics.version() || width != getWidth()
                                 || transOn != LockLyrics.below()
                                 || alignOn != Settings.LYRIC_ALIGN.get()
+                                || padSplit != isPadSplit()
+                                || (padSplit && padRight != ClockCollapse.padLyricsOnRight())
                                 || !style.sameLayout(Settings.LYRIC_STYLE.get())
                                 || !LockLyrics.wantsAttached()) {
                             return;
@@ -1642,6 +1697,9 @@ final class LyricView extends View {
     /** One layout of the lines, made wherever build ran. */
     private static final class Built {
         int version, width, w;
+        float sidePx;
+        boolean padSplit;
+        boolean padRight;
         LyricStyle style;
         /** The translation and romanisation switches this layout was made under; see LockLyrics.below(). */
         int transOn;
@@ -1671,18 +1729,21 @@ final class LyricView extends View {
 
     /** Touches nothing of the view's but its constants, so it can run off the UI thread. */
     private Built build(int v, int width, List<LyricLine> ls, TextPaint p, TextPaint bp,
-                        TextPaint tp, int transOn, int alignOn, LyricStyle style,
-                        float buildTextPx, float buildSidePx) {
+                        TextPaint tp, int transOn, int alignOn, boolean padSplit, boolean padRight,
+                        LyricStyle style, float buildTextPx, float buildSidePx, int buildColW) {
         long t0 = SystemClock.uptimeMillis();
         Built b = new Built();
         b.version = v;
         b.width = width;
+        b.sidePx = buildSidePx;
+        b.padSplit = padSplit;
+        b.padRight = padRight;
         b.style = style;
         b.transOn = transOn;
         b.align = alignOn;
         b.lines = ls;
         int n = ls.size();
-        int w = Math.max(1, width - Math.round(2f * buildSidePx));
+        int w = Math.max(1, buildColW);
         b.w = w;
         b.main = new StaticLayout[n];
         b.trans = new StaticLayout[n];
@@ -1749,11 +1810,17 @@ final class LyricView extends View {
         // The same lines with translations borrowed after they went up (LyricSource
         // .borrowTranslations): nothing to start over, so the lines carry on where they are.
         boolean reveal = gainsTranslations(lines, b.lines) && b.width == layoutWidth
-                && b.align == builtAlign && focus >= 0 && scroll.length == b.lines.size();
+                && b.align == builtAlign && b.padSplit == builtPadSplit
+                && b.padRight == builtPadRight
+                && focus >= 0 && scroll.length == b.lines.size();
         boolean preserve = reveal || (version == b.version && focus >= 0 && scroll.length == b.lines.size());
         float previousTextPx = textPx;
         float[] previousHeights = height;
-        applyPaintStyle(b.style);
+        builtPadSplit = b.padSplit;
+        builtPadRight = b.padRight;
+        applyPaintStyle(b.style, b.padSplit, b.padRight);
+        sidePx = b.sidePx;
+        colWidth = b.w;
         version = b.version;
         builtTrans = b.transOn;
         builtAlign = b.align;
@@ -1889,19 +1956,52 @@ final class LyricView extends View {
         // Two getLocationOnScreen walks a frame are not free, and this runs from the keyguard's
         // pre-draw: nothing to show, nothing to measure.
         if (lines.isEmpty() && show == 0f) return false;
-        // Both edges as drawn, in this view's unzoomed frame: a swipe zooms the clock's and the
-        // card's containers and not this layer. See ClockCollapse.contentBottomFor.
-        float clock = ClockCollapse.contentBottomFor(this);
+        boolean padSplit = isPadSplit();
         boolean ok = false;
         float top = bandTop, bottom = bandBottom;
-        if (!Float.isNaN(clock) && isAttachedToWindow()) {
-            getLocationOnScreen(loc);
-            float me = loc[1];
-            float floor = bandFloor();
-            if (Settings.LYRIC_STYLE.get().writeBand(clock, floor, density, textPx, bandBounds)) {
-                top = bandBounds[0] - me;
-                bottom = bandBounds[1] - me;
-                ok = bottom - top >= MIN_BAND_ROWS * textPx - 0.01f;
+        if (padSplit) {
+            if (isAttachedToWindow()) {
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                float safeTop = ClockCollapse.safeTopInset(this);
+                float safeBottom = ClockCollapse.safeBottomInset(this);
+                if (ClockCollapse.padLyricExpand()) {
+                    if (PadLayout.expandedLyricsBandBounds(dm.heightPixels, density,
+                            safeTop, safeBottom, padBandBounds)) {
+                        getLocationOnScreen(loc);
+                        float me = loc[1];
+                        top = padBandBounds[0] - me;
+                        bottom = padBandBounds[1] - me;
+                        ok = bottom - top >= MIN_BAND_ROWS * textPx - 0.01f;
+                    }
+                } else {
+                    float lyricFloor = ClockCollapse.unzoomY(this,
+                            Main.lyricHalfFloorOnScreen(dm.widthPixels, dm.heightPixels));
+                    if (PadLayout.leftBandBounds(dm.heightPixels, density,
+                            safeTop, safeBottom, lyricFloor, padBandBounds)) {
+                        getLocationOnScreen(loc);
+                        float me = loc[1];
+                        if (Settings.LYRIC_STYLE.get().writeBand(padBandBounds[0], padBandBounds[1],
+                                density, textPx, bandBounds)) {
+                            top = bandBounds[0] - me;
+                            bottom = bandBounds[1] - me;
+                            ok = bottom - top >= MIN_BAND_ROWS * textPx - 0.01f;
+                        }
+                    }
+                }
+            }
+        } else {
+            // Both edges as drawn, in this view's unzoomed frame: a swipe zooms the clock's and the
+            // card's containers and not this layer. See ClockCollapse.contentBottomFor.
+            float clock = ClockCollapse.contentBottomFor(this);
+            if (!Float.isNaN(clock) && isAttachedToWindow()) {
+                getLocationOnScreen(loc);
+                float me = loc[1];
+                float floor = bandFloor();
+                if (Settings.LYRIC_STYLE.get().writeBand(clock, floor, density, textPx, bandBounds)) {
+                    top = bandBounds[0] - me;
+                    bottom = bandBounds[1] - me;
+                    ok = bottom - top >= MIN_BAND_ROWS * textPx - 0.01f;
+                }
             }
         }
         boolean changed = ok != bandOk
@@ -2060,18 +2160,22 @@ final class LyricView extends View {
         int n = lines.size();
         updateTint();
 
+        float pivotCx = homeX();
+        float clipLeft = builtPadSplit ? PadLayout.halfClipLeft(getWidth(), builtPadRight) : 0f;
+        float clipRight = builtPadSplit
+                ? PadLayout.halfClipRight(getWidth(), builtPadRight) : getWidth();
         int save = canvas.save();
         if (popped) {
             // The band as one piece, its clip and edge fades with it, as ColorOS moves the lyric
             // list's view: between the island's centre and home, about the band's centre.
             canvas.translate(popX.x, popY.x);
             float sc = Math.max(0f, popS.x);
-            canvas.scale(sc, sc, getWidth() / 2f, homeY());
+            canvas.scale(sc, sc, pivotCx, homeY());
         }
-        canvas.clipRect(0f, bandTop, getWidth(), bandBottom);
+        canvas.clipRect(clipLeft, bandTop, clipRight, bandBottom);
         float groupScale = transition.fit;
         float center = (bandTop + bandBottom) / 2f;
-        canvas.scale(groupScale, groupScale, getWidth() / 2f, center);
+        canvas.scale(groupScale, groupScale, pivotCx, center);
         for (int i = 0; i < n; i++) {
             if (transition.alpha(i) <= 0.003f) continue;
             // The interlude slot above this line, if it has one: its dots move with the line, and
