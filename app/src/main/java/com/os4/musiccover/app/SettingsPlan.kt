@@ -21,6 +21,7 @@ internal object SettingsPlan {
         SettingSpec.COVER_FEATURE,
         SettingSpec.BIAS,
         SettingSpec.COVER_STYLE,
+        SettingSpec.COVER_SURFACE,
         SettingSpec.CLOCK_HEIGHT,
         SettingSpec.CLOCK_SIZE,
         SettingSpec.AOD_SMALL,

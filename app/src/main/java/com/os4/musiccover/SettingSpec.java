@@ -70,6 +70,8 @@ public final class SettingSpec {
     public static final SettingSpec BIAS = real("bias", 0.34f, 0f, 1f);
     /** The cover's shape: 0 full screen, 1 the square card, 2 keep the wallpaper. */
     public static final SettingSpec COVER_STYLE = integer("coverstyle", 0, 0, 2);
+    /** 封面渲染路径: the surface renderer instead of the wallpaper process's texture. */
+    public static final SettingSpec COVER_SURFACE = bool("coversurface", false);
     /** The square's share of the room and its place in it. Fixed; reported for the preview. */
     public static final SettingSpec COVER_CARD_FILL = real("covercardfill", 1f);
     public static final SettingSpec COVER_CARD_POS = real("covercardpos", 0.5f);

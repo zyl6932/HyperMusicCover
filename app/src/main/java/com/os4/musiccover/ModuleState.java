@@ -133,6 +133,7 @@ public final class ModuleState {
             // "auto" was a stored setting; following the card is unconditional now.
             setting(Settings.BIAS),
             setting(Settings.COVER_STYLE),
+            setting(Settings.COVER_SURFACE),
             setting(Settings.CLOCK_HEIGHT),
             setting(Settings.CLOCK_SIZE),
             // A measurement, like cardrect: the face's full clock, which caps the small one.

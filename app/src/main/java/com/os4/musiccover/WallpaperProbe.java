@@ -1748,7 +1748,14 @@ public class WallpaperProbe {
                         // This process's recent log lines; see Xp.tail().
                         setResultData(Xp.tail(i.getStringExtra("grep"), i.getIntExtra("n", 40)));
                     } else if ("vgl".equals(op)) {
-                        VideoTakeover.videoWindowTakeover(i.getBooleanExtra("on", true));
+                        String what = i.getStringExtra("do");
+                        if ("suspend".equals(what)) {
+                            setResultData("suspend=" + VideoTakeover.suspendForSurface());
+                        } else if ("resume".equals(what)) {
+                            setResultData("resume=" + VideoTakeover.resumeForSurface());
+                        } else {
+                            VideoTakeover.videoWindowTakeover(i.getBooleanExtra("on", true));
+                        }
                     } else if ("timing".equals(op)) {
                         String rep = WallpaperDiag.timingReport();
                         for (String line : rep.split("\n")) Xp.log(TAG + line);

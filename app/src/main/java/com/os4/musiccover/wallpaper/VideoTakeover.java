@@ -1016,6 +1016,61 @@ public final class VideoTakeover {
         reloadThen(eng, gen, tell, fp -> restorePosition(eng, gen, path, savedPos, savedAt, tell));
     }
 
+    // ------------------------------------------------------------------ the surface route
+
+    /** The surface route paused the wallpaper's own video. */
+    private static volatile boolean sSurfaceSuspended;
+    private static volatile long sSurfacePosMs = -1L;
+    private static volatile long sSurfaceAtMs;
+
+    /**
+     * Stops the wallpaper's own video while the surface route holds the cover, without taking
+     * the window over: LockHold already hides the video layers, and the cover-video machinery
+     * would encode a picture nobody sees. Resumed where the video would have been.
+     */
+    public static synchronized boolean suspendForSurface() {
+        if (sSurfaceSuspended) return true;
+        Object eng = targetEngine();
+        Object p = eng == null ? null : lockPlayer(eng);
+        if (p == null) {
+            Xp.log(WallpaperProbe.TAG + "surface suspend: nothing to pause");
+            return false;
+        }
+        sSurfacePosMs = Math.max(0L, playerPositionMs(p));
+        sSurfaceAtMs = SystemClock.uptimeMillis();
+        playerPause(p);
+        sSurfaceSuspended = true;
+        Xp.log(WallpaperProbe.TAG + "surface suspend: video paused at " + sSurfacePosMs + "ms");
+        return true;
+    }
+
+    public static synchronized boolean resumeForSurface() {
+        if (!sSurfaceSuspended) return true;
+        sSurfaceSuspended = false;
+        Object eng = targetEngine();
+        Object p = eng == null ? null : lockPlayer(eng);
+        long pos = sSurfacePosMs;
+        long at = sSurfaceAtMs;
+        sSurfacePosMs = -1L;
+        if (p == null) return false;
+        long target;
+        try {
+            target = restoreTarget(sOwnPaths.get(eng), pos, at)[0];
+        } catch (Throwable t) {
+            target = pos + Math.max(0L, SystemClock.uptimeMillis() - at);
+        }
+        if (target > 0L) playerSeek(p, target);
+        try {
+            if (isMediaPlayer(p)) ((android.media.MediaPlayer) p).start();
+            else Xp.callMethod(p, "start");
+        } catch (Throwable t) {
+            Xp.w(WallpaperProbe.TAG + "surface resume: start failed: " + t);
+            return false;
+        }
+        Xp.log(WallpaperProbe.TAG + "surface resume: video back at " + target + "ms");
+        return true;
+    }
+
     // ------------------------------------------------------------------ the crash guard
 
     /**

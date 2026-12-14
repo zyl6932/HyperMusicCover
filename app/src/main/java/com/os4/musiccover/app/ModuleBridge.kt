@@ -55,6 +55,8 @@ object ModuleBridge {
         val coverFeature: Boolean = SettingSpec.COVER_FEATURE.defBool,
         val bias: Float = SettingSpec.BIAS.defFloat,
         val coverStyle: Int = SettingSpec.COVER_STYLE.defInt,
+        /** 封面渲染路径: the experimental surface renderer, instead of the wallpaper process. */
+        val coverSurface: Boolean = SettingSpec.COVER_SURFACE.defBool,
         /**
          * The square's side as a share of the room between the clock and the media card, and
          * where it sits in the height that leaves. Both fixed on the module side and neither
@@ -481,6 +483,11 @@ object ModuleBridge {
 
     fun setBias(context: Context, v: Float) =
         setting(context, SettingSpec.BIAS, v) { send(context, "bias") { putExtra("v", v) } }
+
+    fun setCoverSurface(context: Context, on: Boolean) =
+        setting(context, SettingSpec.COVER_SURFACE, on) {
+            send(context, "coversurface") { putExtra("on", on) }
+        }
 
     fun setCoverStyle(context: Context, key: String, value: Float) {
         val replay = {
@@ -1139,6 +1146,7 @@ object ModuleBridge {
             coverFeature = b.bool(SettingSpec.COVER_FEATURE),
             bias = b.real(SettingSpec.BIAS),
             coverStyle = b.int(SettingSpec.COVER_STYLE),
+            coverSurface = b.bool(SettingSpec.COVER_SURFACE),
             coverCardFill = b.real(SettingSpec.COVER_CARD_FILL),
             coverCardPos = b.real(SettingSpec.COVER_CARD_POS),
             clockHeightDp = b.real(SettingSpec.CLOCK_HEIGHT),

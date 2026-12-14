@@ -19,6 +19,7 @@ import com.os4.musiccover.cover.CoverPush;
 import com.os4.musiccover.cover.MotionCover;
 import com.os4.musiccover.cover.PaletteThrottle;
 import com.os4.musiccover.cover.Prefetch;
+import com.os4.musiccover.cover.surface.CoverSurface;
 import com.os4.musiccover.feature.Feature;
 import com.os4.musiccover.feature.FeatureHost;
 import com.os4.musiccover.feature.FeatureRegistry;
@@ -658,6 +659,9 @@ public class Main extends XposedModule {
             Xp.hookAll(id, owner, method, chain -> {
                 LockLyrics.lockScreenLeaving(tag);
                 main().post(ImmersiveHost::onLockScreenLeaving);
+                // The surface route's cover goes the way 高德's page goes: with the lock
+                // screen's own content, over EXIT_FADE_MS, not the wallpaper's slower fade.
+                main().post(CoverSurface::onLockScreenLeaving);
                 // At once rather than on the window's next pre-draw (coverCardVisible says why).
                 main().post(CoverCardLayer::hideNow);
                 CoverMorphLayer.cancel();
@@ -948,6 +952,9 @@ public class Main extends XposedModule {
     public static void onContainerAttached(View container) {
         CoverMorphLayer.cancel();
         sContainer = container;
+        // A rebuilt keyguard, or another display's: the surface route's layers belong on this
+        // window now. Posted, because the tree is still attaching.
+        CoverSurface.onContainerAttached();
         if (!sScreenCompared && sScreenW > 0) {
             // Boot takes the size off the Application's Resources now, possibly before any
             // keyguard; said once beside the clock's, to be sure the two are the same reading.
@@ -1288,7 +1295,12 @@ public class Main extends XposedModule {
             Xp.hookAll("sysui.depth.scale_anim", kpvc, "doDeductedImageScaleAnim", chain -> {
                 Object[] a = chain.getArgs().toArray();
                 if (a.length > 0 && a[0] instanceof Float) {
-                    CoverPush.sAodShrink = (Float) a[0] - 0.05f;
+                    float wallpaperScale = (Float) a[0];
+                    CoverPush.sAodShrink = wallpaperScale - 0.05f;
+                    // The wallpaper's leash takes Matrix.setScale(f, f, 0.5w, 0.4h); the
+                    // views take f - 0.05. The surface route stands where the wallpaper window
+                    // is, so it follows the wallpaper's f.
+                    CoverSurface.onKeyguardScale(wallpaperScale);
                 }
                 return chain.proceed();
             });
@@ -1315,6 +1327,9 @@ public class Main extends XposedModule {
                     if (v != sLastWallpaperBlack) {
                         sLastWallpaperBlack = v;
                         sBlackRoot = chain.getThisObject();
+                        // The AOD's dim and the wake's reveal, on the layer that is not the
+                        // wallpaper window.
+                        CoverSurface.onWallpaperBlack(v);
                         if (sVerbose) {
                             Xp.log(TAG + "wallpaperBlack=" + v + " on "
                                     + (sBlackRoot == null ? "null" : sBlackRoot.getClass()
@@ -1731,13 +1746,21 @@ public class Main extends XposedModule {
                 else CoverCardLayer.refresh();
                 // An immersive page's app stops drawing it while the phone is unlocked, and is
                 // asked again from the doze. Its own try: a failure there must not cost the rest.
+                // The surface route's layers follow the lock screen itself: an unlock takes
+                // them down (the shade pulled over an unlocked phone must not show them), a
+                // sleep brings the lock screen back.
+                CoverSurface.onKeyguardChanged();
                 try {
                     if (Intent.ACTION_USER_PRESENT.equals(a)) ImmersiveHost.onUnlocked();
                     else if (Intent.ACTION_SCREEN_OFF.equals(a)) ImmersiveHost.onScreenOff();
                 } catch (Throwable t) {
                     Xp.w(TAG + "immersive lifecycle failed: " + t);
                 }
-                if (Intent.ACTION_SCREEN_OFF.equals(a)) CoverMorphLayer.cancel();
+                if (Intent.ACTION_SCREEN_OFF.equals(a)) {
+                    CoverMorphLayer.cancel();
+                    // The kept cover goes back while the lock screen is still off.
+                    CoverSurface.onScreenOff();
+                }
                 // Boot can be before the keyguard is built now (bootAtStart). What is above goes
                 // through views that are null until then, and does nothing; what is below gives
                 // back the clock, the depth layer and the card, none of which exists yet - and was
@@ -1749,6 +1772,9 @@ public class Main extends XposedModule {
                     if (clockHeld() && ClockCollapse.leavingOrOff() && keyguardShowing()) {
                         ClockCollapse.enter(true, true, "screenOn");
                     }
+                    // The AOD's shrink is undone on the way back; a build whose exit animation
+                    // never reaches 1 would leave the surface's cover small for ever.
+                    CoverSurface.onKeyguardScale(1f);
                     // Waking re-runs the OEM's depth pipeline, and if the keyguard was rebuilt
                     // while the screen was off the guard went away with the old view.
                     if (sDepthHidden) setDepthHidden(true);
@@ -2616,6 +2642,9 @@ public class Main extends XposedModule {
      */
     static void enterCoverMode(boolean animate) {
         sCoverMode = true;
+        // The surface route's second renderer follows cover mode's own state, not its art
+        // pushes: either may arrive first. Off by default; see CoverSurface.
+        CoverSurface.onCoverMode(true);
         // The clock's palette follows the picture behind it (PaletteThrottle.retriggerSoon).
         PaletteThrottle.INSTANCE.retriggerSoon(CoverPush.PALETTE_AFTER_PUSH_MS);
         // The cover is the media card's alone: the focus notifications stay out of the stack.
@@ -2676,6 +2705,7 @@ public class Main extends XposedModule {
     private static void exitCoverMode(boolean animate) {
         CoverCardLayer.leaving();
         sCoverMode = false;
+        CoverSurface.onCoverMode(false);
         PaletteThrottle.INSTANCE.retriggerSoon(CoverPush.PALETTE_AFTER_PUSH_MS);
         ClockGlass.applyGlassBrightness();
         LockIslands.INSTANCE.setCoverMode(false);
@@ -4144,6 +4174,9 @@ public class Main extends XposedModule {
                         if (w != null) updateCoverCardPlayback(w.getPlaybackState());
                         if (sCoverWanted) attachCover();
                         onMediaUpdate();
+                        // This track's cover, ready before the island is tapped: the second
+                        // track's first entry otherwise starts on the previous one.
+                        CoverSurface.prime();
                     }
 
                     @Override
