@@ -38,19 +38,118 @@ public final class CoverCompose {
     }
 
     /**
+     * Where the sharp cover sits inside a target of size {@code targetW x targetH}, and which
+     * axis is mirrored and feathered to fill the leftover space.
+     *
+     * Portrait (or any target narrower than the artwork): full width, placed vertically by
+     * {@code bias}, mirrored and feathered above and below.
+     * Landscape / tablet (target wider than the artwork): full height, centred horizontally to
+     * match the iPadOS / iOS 27 lock screen, mirrored and feathered left and right.
+     */
+    public static final class BandLayout {
+        public final float left, top, width, height;
+        public final boolean horizontal;
+        public final int featherX, featherY;
+
+        BandLayout(float left, float top, float width, float height,
+                   boolean horizontal, int featherX, int featherY) {
+            this.left = left;
+            this.top = top;
+            this.width = width;
+            this.height = height;
+            this.horizontal = horizontal;
+            this.featherX = featherX;
+            this.featherY = featherY;
+        }
+    }
+
+    /** Computes the sharp cover band and feathering for a source and target size. */
+    public static BandLayout bandLayout(int srcW, int srcH, int targetW, int targetH, float bias) {
+        return bandLayout(srcW, srcH, targetW, targetH, targetW, targetH, bias);
+    }
+
+    /**
+     * Computes the sharp cover band inside a {@code texW x texH} texture when the screen displays
+     * the centre-cropped {@code dispW x dispH} viewport of that texture.
+     *
+     * On phones and rotating-texture devices {@code dispW/dispH == texW/texH}, so the visible
+     * viewport is the entire texture. On tablets whose wallpaper engine keeps a fixed landscape
+     * texture (e.g. 3048x2032) even in portrait (2032x3048), MIUI centre-crops the middle
+     * 1355x2032 strip onto the portrait screen; laying the portrait band out inside that visible
+     * strip keeps the cover full-width (zero left/right crop) and placed at {@code bias} vertically.
+     */
+    public static BandLayout bandLayout(int srcW, int srcH, int texW, int texH,
+                                        int dispW, int dispH, float bias) {
+        int sw = Math.max(1, srcW);
+        int sh = Math.max(1, srcH);
+        int tw = Math.max(1, texW);
+        int th = Math.max(1, texH);
+        int dw = dispW > 0 ? dispW : tw;
+        int dh = dispH > 0 ? dispH : th;
+        if (bias < 0f) bias = 0f;
+        if (bias > 1f) bias = 1f;
+
+        // Visible centre-cropped viewport inside texW x texH that maps to dispW x dispH.
+        float visW, visH, visLeft, visTop;
+        if ((long) tw * dh > (long) th * dw) {
+            // Texture is wider than the display (e.g. 3048x2032 texture on 2032x3048 portrait).
+            visH = th;
+            visW = th * (dw / (float) dh);
+            visLeft = (tw - visW) * 0.5f;
+            visTop = 0f;
+        } else if ((long) tw * dh < (long) th * dw) {
+            // Texture is taller than the display.
+            visW = tw;
+            visH = tw * (dh / (float) dw);
+            visLeft = 0f;
+            visTop = (th - visH) * 0.5f;
+        } else {
+            visW = tw;
+            visH = th;
+            visLeft = 0f;
+            visTop = 0f;
+        }
+
+        // Scale the 240px screen feather cap into texture pixels so feather width stays consistent.
+        float texPerDisp = visW / (float) dw;
+        int featherCap = Math.max(1, Math.round(240f * texPerDisp));
+
+        // Exact aspect comparison against the visible display: wider than artwork -> horizontal mode.
+        if ((long) sh * dw > (long) sw * dh) {
+            float coverW = sw * (visH / (float) sh);
+            float left = visLeft + (visW - coverW) * 0.5f;
+            int featherX = Math.min(featherCap, Math.round(coverW / 4f));
+            return new BandLayout(left, visTop, coverW, visH, true, featherX, 0);
+        }
+        float coverH = sh * (visW / (float) sw);
+        float top = visTop + (visH - coverH) * bias;
+        int featherY = Math.min(featherCap, Math.round(coverH / 4f));
+        return new BandLayout(visLeft, top, visW, coverH, false, 0, featherY);
+    }
+
+    /**
      * The source as it is composed from, in either process.
      *
      * A software ARGB_8888 copy, because the session can hand over a HARDWARE bitmap or an
-     * RGB_565 one and neither can be read out as bytes. And no wider than the screen: the
-     * composition only ever draws the source at the screen's width or smaller, so extra columns
+     * RGB_565 one and neither can be read out as bytes. And no wider than the sharp band: the
+     * composition only ever draws the source at that width or smaller, so extra columns
      * are bytes to move for nothing - a player that publishes 3000x3000 would otherwise be a
      * 36MB hand-over. SystemUI composes from this same bitmap, so both sides get the same pixels.
      */
     static Bitmap prepareSource(Bitmap art, int screenW) {
+        return prepareSource(art, screenW, 0);
+    }
+
+    static Bitmap prepareSource(Bitmap art, int screenW, int screenH) {
         Bitmap b = art;
-        if (b.getWidth() > screenW && screenW > 0) {
-            int nh = Math.max(1, Math.round(b.getHeight() * (screenW / (float) b.getWidth())));
-            b = Bitmap.createScaledBitmap(b, screenW, nh, true);
+        int maxW = screenW;
+        if (screenW > 0 && screenH > 0 && b.getWidth() > 0 && b.getHeight() > 0) {
+            BandLayout layout = bandLayout(b.getWidth(), b.getHeight(), screenW, screenH, 0.5f);
+            maxW = Math.max(1, Math.round(layout.width));
+        }
+        if (b.getWidth() > maxW && maxW > 0) {
+            int nh = Math.max(1, Math.round(b.getHeight() * (maxW / (float) b.getWidth())));
+            b = Bitmap.createScaledBitmap(b, maxW, nh, true);
         }
         if (b.getConfig() != Bitmap.Config.ARGB_8888) {
             b = b.copy(Bitmap.Config.ARGB_8888, false);
@@ -145,25 +244,32 @@ public final class CoverCompose {
      * centred, 1 flush with the bottom. Centred is what the media card covers, so the default
      * sits above that.
      */
-    public static Bitmap composeWallpaper(final Bitmap src, final int w, int h, float bias) {
-        final float coverH = src.getHeight() * (w / (float) src.getWidth());
-        if (bias < 0f) bias = 0f;
-        if (bias > 1f) bias = 1f;
-        final float top = (h - coverH) * bias;
+    public static Bitmap composeWallpaper(final Bitmap src, final int w, final int h, float bias) {
+        return composeWallpaper(src, w, h, w, h, bias);
+    }
 
-        Bitmap bg = mirroredBackground(src, w, h, bias);
-        final Bitmap blurred = blur(bg, 48, 4, 3);
+    public static Bitmap composeWallpaper(final Bitmap src, final int w, final int h,
+                                          int dispW, int dispH, float bias) {
+        final BandLayout layout = bandLayout(src.getWidth(), src.getHeight(), w, h, dispW, dispH, bias);
+
+        Bitmap bg = mirroredBackground(src, w, h, dispW, dispH, bias);
+        final Bitmap blurred = layout.horizontal ? blur(bg, 224, 4, 2) : blur(bg, 48, 4, 3);
         if (blurred != bg) bg.recycle();
         try {
             return full(w, h, cv -> {
                 android.graphics.Paint p = new android.graphics.Paint(
                         android.graphics.Paint.FILTER_BITMAP_FLAG);
                 // The 8% wash rides on the stretch rather than being a full-screen pass of its own.
-                p.setColorFilter(WASH);
+                p.setColorFilter(wash());
                 cv.drawBitmap(blurred, null, new android.graphics.RectF(0, 0, w, h), p);
                 p.setColorFilter(null);
-                drawBand(cv, src, w, Math.round(coverH), Math.round(top),
-                        Math.min(240, Math.round(coverH / 4f)), p);
+                if (layout.horizontal) {
+                    drawBandH(cv, src, Math.round(layout.width), Math.round(layout.height),
+                            Math.round(layout.left), Math.round(layout.top), layout.featherX, p);
+                } else {
+                    drawBand(cv, src, Math.round(layout.width), Math.round(layout.height),
+                            Math.round(layout.left), Math.round(layout.top), layout.featherY, p);
+                }
             });
         } finally {
             blurred.recycle();
@@ -172,13 +278,17 @@ public final class CoverCompose {
 
     /** Card mode uses the same mirrored, softened artwork as the full-cover backdrop. */
     public static Bitmap cardBackground(Bitmap src, int w, int h) {
-        Bitmap backdrop = mirroredBackground(src, w, h, 0.5f);
+        return cardBackground(src, w, h, w, h);
+    }
+
+    public static Bitmap cardBackground(Bitmap src, int w, int h, int dispW, int dispH) {
+        Bitmap backdrop = mirroredBackground(src, w, h, dispW, dispH, 0.5f);
         Bitmap soft = blur(backdrop, 48, 4, 3);
         try {
             return full(w, h, cv -> {
                 android.graphics.Paint p = new android.graphics.Paint(
                         android.graphics.Paint.FILTER_BITMAP_FLAG);
-                p.setColorFilter(WASH);
+                p.setColorFilter(wash());
                 cv.drawBitmap(soft, null, new android.graphics.RectF(0, 0, w, h), p);
             });
         } finally {
@@ -192,13 +302,18 @@ public final class CoverCompose {
      * 0x14 is every channel times (255 - 0x14) / 255. Put on the paint that stretches the small
      * blur, it costs nothing, where the drawColor was one more pass over all 3.1M pixels.
      */
-    private static final android.graphics.ColorMatrixColorFilter WASH;
+    private static volatile android.graphics.ColorMatrixColorFilter sWash;
 
-    static {
-        float k = (255 - 0x14) / 255f;
-        android.graphics.ColorMatrix m = new android.graphics.ColorMatrix();
-        m.setScale(k, k, k, 1f);
-        WASH = new android.graphics.ColorMatrixColorFilter(m);
+    private static android.graphics.ColorMatrixColorFilter wash() {
+        android.graphics.ColorMatrixColorFilter f = sWash;
+        if (f == null) {
+            float k = (255 - 0x14) / 255f;
+            android.graphics.ColorMatrix m = new android.graphics.ColorMatrix();
+            m.setScale(k, k, k, 1f);
+            f = new android.graphics.ColorMatrixColorFilter(m);
+            sWash = f;
+        }
+        return f;
     }
 
     /**
@@ -214,56 +329,55 @@ public final class CoverCompose {
      * frostedFor(), which is the whole reason that copy no longer costs more than the
      * composition it follows.
      */
-    private static Bitmap mirroredBackground(Bitmap src, int w, int h, float bias) {
-        float coverH = src.getHeight() * (w / (float) src.getWidth());
-        float top = (h - coverH) * bias;
+    private static Bitmap mirroredBackground(Bitmap src, int w, int h, int dispW, int dispH, float bias) {
+        BandLayout layout = bandLayout(src.getWidth(), src.getHeight(), w, h, dispW, dispH, bias);
         int bw = Math.max(1, w / 4), bh = Math.max(1, h / 4);
-        float k = bw / (float) w;
-        // Floored at a pixel: a panorama's band is a fraction of a row, and the loop below counts
-        // copies of it.
-        float cH = Math.max(1f, coverH * k), tp = top * k;
         Bitmap bg = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         android.graphics.Canvas bc = new android.graphics.Canvas(bg);
         android.graphics.Paint p = new android.graphics.Paint(
                 android.graphics.Paint.FILTER_BITMAP_FLAG);
-        bc.drawBitmap(src, null, new android.graphics.RectF(0, tp, bw, tp + cH), p);
-        // One mirrored copy each way is what this was, and it covers the background only while
-        // the band is a large part of the screen: a square cover puts it at 1200 of 2608 and the
-        // copy reaches both edges. A LANDSCAPE cover does not. Measured on a 960x539 artwork at
-        // the default bias: the band is 674px, the single copy below it ends at 2057, and the
-        // last 551 rows were never painted at all - the blur came out with a black bottom fifth.
-        // The mirror is periodic with 2*coverH either way, so this draws the same picture,
-        // continued until the background runs out.
-        int tiles = Math.min(64, (int) Math.ceil(bh / cH) + 1);
-        for (int i = 1; i <= tiles; i++) {
-            boolean flip = (i % 2) == 1;
-            drawTile(bc, src, bw, cH, tp + i * cH, flip, p);
-            drawTile(bc, src, bw, cH, tp - i * cH, flip, p);
+        float kx = bw / (float) w;
+        float ky = bh / (float) h;
+        float cW = Math.max(1f, layout.width * kx);
+        float cH = Math.max(1f, layout.height * ky);
+        float lf = layout.left * kx;
+        float tp = layout.top * ky;
+
+        int minIx = (int) Math.floor(-lf / cW) - 1;
+        int maxIx = (int) Math.ceil((bw - lf) / cW) + 1;
+        int minIy = (int) Math.floor(-tp / cH) - 1;
+        int maxIy = (int) Math.ceil((bh - tp) / cH) + 1;
+        // Bounded for degenerate aspect ratios.
+        minIx = Math.max(-64, minIx);
+        maxIx = Math.min(64, maxIx);
+        minIy = Math.max(-64, minIy);
+        maxIy = Math.min(64, maxIy);
+        for (int iy = minIy; iy <= maxIy; iy++) {
+            float y = tp + iy * cH;
+            if (y > bh || y + cH < 0f) continue;
+            boolean flipY = (iy & 1) != 0;
+            for (int ix = minIx; ix <= maxIx; ix++) {
+                float x = lf + ix * cW;
+                if (x > bw || x + cW < 0f) continue;
+                boolean flipX = (ix & 1) != 0;
+                drawTile2D(bc, src, x, y, cW, cH, flipX, flipY, p);
+            }
         }
         return bg;
     }
 
-    /**
-     * One mirrored copy of the artwork, cH tall with its top edge at y, clipped to the canvas.
-     *
-     * `flip` alternates down the strip, and that is what makes it a mirror rather than a repeat:
-     * every copy is the reflection of the one before it, so the rows either side of a seam are
-     * the same row of the artwork and the join is continuous by construction. Drawing it as a
-     * translate to the tile's own bottom edge plus a vertical scale of -1, into a destination
-     * rect that starts at this canvas's origin, is the same transform the one-copy version used
-     * for both of the copies it drew.
-     */
-    private static void drawTile(android.graphics.Canvas cv, Bitmap src, int bw, float cH,
-                                 float y, boolean flip, android.graphics.Paint p) {
-        if (y > cv.getHeight() || y + cH < 0f) return;
-        if (!flip) {
-            cv.drawBitmap(src, null, new android.graphics.RectF(0, y, bw, y + cH), p);
+    /** One mirrored tile of the artwork at (x, y) of size (cW, cH), flipped along either axis. */
+    private static void drawTile2D(android.graphics.Canvas cv, Bitmap src, float x, float y,
+                                   float cW, float cH, boolean flipX, boolean flipY,
+                                   android.graphics.Paint p) {
+        if (!flipX && !flipY) {
+            cv.drawBitmap(src, null, new android.graphics.RectF(x, y, x + cW, y + cH), p);
             return;
         }
         cv.save();
-        cv.translate(0, y + cH);
-        cv.scale(1f, -1f);
-        cv.drawBitmap(src, null, new android.graphics.RectF(0, 0, bw, cH), p);
+        cv.translate(flipX ? x + cW : x, flipY ? y + cH : y);
+        cv.scale(flipX ? -1f : 1f, flipY ? -1f : 1f);
+        cv.drawBitmap(src, null, new android.graphics.RectF(0f, 0f, cW, cH), p);
         cv.restore();
     }
 
@@ -279,13 +393,13 @@ public final class CoverCompose {
      * the shader that draws the artwork, and the band starts on a whole row, so its first row
      * still has nothing to show and there is no fractional bound for anything to disagree about.
      */
-    private static void drawBand(android.graphics.Canvas cv, Bitmap src, int w, int bandH,
-                                 int top, int feather, android.graphics.Paint p) {
+    private static void drawBand(android.graphics.Canvas cv, Bitmap src, int bandW, int bandH,
+                                 int left, int top, int feather, android.graphics.Paint p) {
         android.graphics.BitmapShader art = new android.graphics.BitmapShader(src,
                 android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
         android.graphics.Matrix m = new android.graphics.Matrix();
-        m.setScale(w / (float) src.getWidth(), bandH / (float) src.getHeight());
-        m.postTranslate(0f, top);
+        m.setScale(bandW / (float) src.getWidth(), bandH / (float) src.getHeight());
+        m.postTranslate(left, top);
         art.setLocalMatrix(m);
         android.graphics.Shader shader = art;
         if (feather > 0 && feather * 2 <= bandH) {
@@ -298,7 +412,31 @@ public final class CoverCompose {
                     android.graphics.PorterDuff.Mode.DST_IN);
         }
         p.setShader(shader);
-        cv.drawRect(0f, top, w, top + bandH, p);
+        cv.drawRect(left, top, left + bandW, top + bandH, p);
+        p.setShader(null);
+    }
+
+    /** Horizontal counterpart of drawBand(): full viewport height, left/right feathered into the mirror. */
+    private static void drawBandH(android.graphics.Canvas cv, Bitmap src, int bandW, int bandH,
+                                  int left, int top, int feather, android.graphics.Paint p) {
+        android.graphics.BitmapShader art = new android.graphics.BitmapShader(src,
+                android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.setScale(bandW / (float) src.getWidth(), bandH / (float) src.getHeight());
+        m.postTranslate(left, top);
+        art.setLocalMatrix(m);
+        android.graphics.Shader shader = art;
+        if (feather > 0 && feather * 2 <= bandW) {
+            float f = feather / (float) bandW;
+            android.graphics.LinearGradient ramp = new android.graphics.LinearGradient(
+                    left, 0f, left + bandW, 0f,
+                    new int[]{0x00000000, 0xFF000000, 0xFF000000, 0x00000000},
+                    new float[]{0f, f, 1f - f, 1f}, android.graphics.Shader.TileMode.CLAMP);
+            shader = new android.graphics.ComposeShader(art, ramp,
+                    android.graphics.PorterDuff.Mode.DST_IN);
+        }
+        p.setShader(shader);
+        cv.drawRect(left, top, left + bandW, top + bandH, p);
         p.setShader(null);
     }
 
@@ -338,7 +476,11 @@ public final class CoverCompose {
      * frosted cover is one stretch away (stretchFrosted) instead of a blur.
      */
     public static Bitmap frostedSmallFor(Bitmap src, int w, int h, float bias) {
-        Bitmap bg = mirroredBackground(src, w, h, bias);
+        return frostedSmallFor(src, w, h, w, h, bias);
+    }
+
+    public static Bitmap frostedSmallFor(Bitmap src, int w, int h, int dispW, int dispH, float bias) {
+        Bitmap bg = mirroredBackground(src, w, h, dispW, dispH, bias);
         Bitmap soft = blur(bg, 36, 3, 3);
         if (soft != bg) bg.recycle();
         return colouredFrost(soft, null);
@@ -462,30 +604,32 @@ public final class CoverCompose {
      * halving is a box average), run a real separable box blur at the small size where it costs
      * almost nothing, then double back up, so nothing is ever interpolated across a big jump.
      */
-    public static Bitmap blur(Bitmap src, int smallW, int radius, int passes) {
+    public static Bitmap blur(Bitmap src, int smallSide, int radius, int passes) {
+        boolean landscape = src.getWidth() > src.getHeight();
         Bitmap cur = src;
-        while (cur.getWidth() / 2 > smallW) {
+        while ((landscape ? cur.getHeight() : cur.getWidth()) / 2 > smallSide) {
             Bitmap next = Bitmap.createScaledBitmap(cur,
-                    cur.getWidth() / 2, Math.max(1, cur.getHeight() / 2), true);
+                    Math.max(1, cur.getWidth() / 2), Math.max(1, cur.getHeight() / 2), true);
             if (cur != src) cur.recycle();
             cur = next;
         }
-        int sh = Math.max(1, cur.getHeight() * smallW / cur.getWidth());
-        Bitmap small = Bitmap.createScaledBitmap(cur, smallW, sh, true);
+        int sw = landscape ? Math.max(1, cur.getWidth() * smallSide / cur.getHeight()) : smallSide;
+        int sh = landscape ? smallSide : Math.max(1, cur.getHeight() * smallSide / cur.getWidth());
+        Bitmap small = Bitmap.createScaledBitmap(cur, sw, sh, true);
         if (cur != src) cur.recycle();
 
-        int n = smallW * sh;
+        int n = sw * sh;
         int[] a = new int[n], b = new int[n];
-        small.getPixels(a, 0, smallW, 0, 0, smallW, sh);
+        small.getPixels(a, 0, sw, 0, 0, sw, sh);
         for (int i = 0; i < passes; i++) {
-            boxH(a, b, smallW, sh, radius);
-            boxV(b, a, smallW, sh, radius);
+            boxH(a, b, sw, sh, radius);
+            boxV(b, a, sw, sh, radius);
         }
-        small.setPixels(a, 0, smallW, 0, 0, smallW, sh);
+        small.setPixels(a, 0, sw, 0, 0, sw, sh);
 
         // Climb back up in doublings; the caller's final draw stretches the last step.
         Bitmap up = small;
-        while (up.getWidth() * 2 <= src.getWidth()) {
+        while (up.getWidth() * 2 <= src.getWidth() && up.getHeight() * 2 <= src.getHeight()) {
             Bitmap next = Bitmap.createScaledBitmap(up, up.getWidth() * 2, up.getHeight() * 2, true);
             if (up != small) up.recycle();
             up = next;

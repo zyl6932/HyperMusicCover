@@ -11,6 +11,7 @@ import com.os4.musiccover.clock.ClockViews;
 import com.os4.musiccover.cover.AlbumArt;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverCardStyle;
+import com.os4.musiccover.cover.CoverCompose;
 import com.os4.musiccover.cover.CoverMorphLayer;
 import com.os4.musiccover.cover.CoverMorphMotion;
 import com.os4.musiccover.cover.CoverMorphRoute;
@@ -2504,6 +2505,10 @@ public class Main extends XposedModule {
         captureScreenSize(v.getResources());
     }
 
+    public static void refreshScreenSize(Context ctx) {
+        if (ctx != null) captureScreenSize(ctx);
+    }
+
     private static void captureScreenSize(Context ctx) {
         captureScreenSize(ctx.getResources());
     }
@@ -3175,10 +3180,14 @@ public class Main extends XposedModule {
     public static CoverMorphMotion.Box coverMorphTarget(Bitmap art) {
         if (art == null || art.isRecycled()) return null;
         if (Settings.COVER_STYLE.get().mode == CoverCardStyle.FULL) {
-            if (sScreenW <= 0 || sScreenH <= 0 || art.getWidth() <= 0) return null;
-            float height = art.getHeight() * (sScreenW / (float) art.getWidth());
-            float top = (sScreenH - height) * Math.max(0f, Math.min(1f, Settings.BIAS.get()));
-            return new CoverMorphMotion.Box(0f, top, sScreenW, height);
+            if (sContainer != null) captureScreenSize(sContainer);
+            else if (sAppCtx != null) captureScreenSize(sAppCtx);
+            if (sScreenW <= 0 || sScreenH <= 0 || art.getWidth() <= 0 || art.getHeight() <= 0) {
+                return null;
+            }
+            CoverCompose.BandLayout layout = CoverCompose.bandLayout(
+                    art.getWidth(), art.getHeight(), sScreenW, sScreenH, Settings.BIAS.get());
+            return new CoverMorphMotion.Box(layout.left, layout.top, layout.width, layout.height);
         }
         ViewGroup layer = CoverPush.coverLayer();
         if (layer == null || layer.getWidth() <= 0 || layer.getHeight() <= 0) return null;

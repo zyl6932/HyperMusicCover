@@ -146,6 +146,7 @@ public final class CoverPush {
         if (art == null) { Xp.log(Main.TAG + "pushart: no album art"); return; }
         if (Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD) CoverCardLayer.publish(art);
         MotionCover.onCover(Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD);
+        Main.refreshScreenSize(ctx);
         int w = Main.sScreenW, h = Main.sScreenH;
         if (!Main.sVideoWallpaper && Main.sWpComposes) {
             // The source goes over instead of the composed picture, and the wallpaper process
@@ -158,7 +159,7 @@ public final class CoverPush {
             String shared = null;
             try {
                 android.os.Trace.beginSection("MC push.source");
-                src = CoverCompose.prepareSource(art, w);
+                src = CoverCompose.prepareSource(art, w, h);
                 // The picture the lock screen handed over ahead of this tap (precomposeAsync) is
                 // already on disk: the wallpaper process is pointed at it rather than given the
                 // same megabyte again. 20-68ms of a busy phone's entry went on that write.
@@ -1417,12 +1418,13 @@ public final class CoverPush {
                     // be the last album, and a guess that misses is work for nothing.
                     Bitmap art = AlbumArt.albumArt(ctx, false);
                     if (art == null) return;
+                    Main.refreshScreenSize(ctx);
                     int w = Main.sScreenW, h = Main.sScreenH;
                     boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;
                     String key = preKey(art, w, h, card);
                     long now = android.os.SystemClock.uptimeMillis();
                     if (key.equals(sPreKey) && now - sPreAt < PRE_RESEND_MS) return;
-                    Bitmap src = CoverCompose.prepareSource(art, w);
+                    Bitmap src = CoverCompose.prepareSource(art, w, h);
                     java.io.File f = new java.io.File(SHARE_DIR, SHARE_PRE_SOURCE);
                     CoverCompose.writeSource(f, src, w, h, Settings.BIAS.get());
                     Intent out = wallpaperIntent("precompose");

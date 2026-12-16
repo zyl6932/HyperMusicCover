@@ -823,6 +823,11 @@ public class WallpaperProbe {
                             sFadeInFlight = false;
                         }
                     }
+                    // When a tablet rotates, MIUI re-uploads the wallpaper texture ~450-500ms
+                    // before ACTION_CONFIGURATION_CHANGED arrives. Adopt the live display
+                    // orientation synchronously here so the very first rotated frame uses the
+                    // precomposed portrait/landscape cover with zero post-rotation size jump.
+                    WallpaperArt.adoptLiveOrientationForUpload();
                     Bitmap art = sArt;
                     sTexShowsCover = art != null;
                     // The one moment the real lock wallpaper passes through here. Once the art
@@ -1784,6 +1789,19 @@ public class WallpaperProbe {
             }, screen, Context.RECEIVER_EXPORTED);
         } catch (Throwable t) {
             Xp.w(TAG + "screen receiver failed: " + t);
+        }
+        try {
+            android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            WallpaperVideo.setDisplaySize(dm.widthPixels, dm.heightPixels);
+            Gen.receiver(ctx, new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent i) {
+                    android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
+                    WallpaperArt.onDisplayRotated(m.widthPixels, m.heightPixels);
+                }
+            }, new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED));
+        } catch (Throwable t) {
+            Xp.w(TAG + "config receiver failed: " + t);
         }
         // Unprompted as well as when asked: a restart of this process alone would otherwise
         // leave SystemUI on whatever it last heard, which may be nothing.
