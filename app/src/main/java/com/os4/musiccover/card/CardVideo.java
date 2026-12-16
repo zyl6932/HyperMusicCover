@@ -61,7 +61,7 @@ public final class CardVideo {
     /** Buffers in the reader. Two held by us (on screen, and the one before, which the render
      * thread may still be sampling), one being drawn into, one spare. */
     private static final int MAX_IMAGES = 4;
-    private static final int MAX_SIDE = 1080;
+    private static final int MAX_SIDE = 2160;
 
     // ---------------------------------------------------------------- main thread
 

@@ -244,6 +244,12 @@ public final class LockLyrics {
         if (v != null) v.kick();
     }
 
+    /** Wakes the lyric view when the cover's extracted tint or luminance changes off-thread. */
+    public static void onTintChanged() {
+        LyricView v = sView;
+        if (v != null) v.postInvalidate();
+    }
+
     /**
      * The wallpaper process has started the still cover's frosting that the blur turning on
      * asked for (WallpaperProbe.tellBlurShown); [seq] is the decision it answers.

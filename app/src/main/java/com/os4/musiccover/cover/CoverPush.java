@@ -123,6 +123,7 @@ public final class CoverPush {
         out.putExtra("fade", Settings.FADE_WALLPAPER.on() && Main.screenOn());
         if (!on) {
             MotionCover.onCoverOff();
+            HdCover.onCoverOff();
             CoverCardLayer.clear();
             if (Main.sVideoWallpaper) showVideoCover(ctx, false, null, null, 0);
             out.putExtra("off", true);
@@ -135,6 +136,8 @@ public final class CoverPush {
             // Nothing behind the clock any more, so nothing to take a colour from. The repaint
             // that hands the OEM's own colours back happens with the rest of cover mode.
             Main.sCoverTint = 0;
+            Main.sLyricTint = 0;
+            Main.sLyricBgLuma = Float.NaN;
             // The shade has nothing to reveal any more - unless it is set to keep the last cover.
             // This branch is the single funnel for leaving cover mode - the tap, the dismissed
             // card, the release path and the cover op all end up here - so it is the only place
@@ -146,6 +149,8 @@ public final class CoverPush {
         if (art == null) { Xp.log(Main.TAG + "pushart: no album art"); return; }
         if (Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD) CoverCardLayer.publish(art);
         MotionCover.onCover(Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD);
+        Main.refreshScreenSize(ctx);
+        HdCover.onCover(art);
         int w = Main.sScreenW, h = Main.sScreenH;
         if (!Main.sVideoWallpaper && Main.sWpComposes) {
             // The source goes over instead of the composed picture, and the wallpaper process
@@ -158,7 +163,7 @@ public final class CoverPush {
             String shared = null;
             try {
                 android.os.Trace.beginSection("MC push.source");
-                src = CoverCompose.prepareSource(art, w);
+                src = CoverCompose.prepareSource(art, w, h);
                 // The picture the lock screen handed over ahead of this tap (precomposeAsync) is
                 // already on disk: the wallpaper process is pointed at it rather than given the
                 // same megabyte again. 20-68ms of a busy phone's entry went on that write.
@@ -209,6 +214,7 @@ public final class CoverPush {
                     }
                 }
                 AodColour.measureCover(sTintPic, w / (float) sTintPic.getWidth());
+                measureLyricTint(src);
                 if (Main.sCoverMode) AodColour.recolorClock();
                 // The shade builds its background from the square source and keeps nothing.
                 android.os.Trace.beginSection("MC push.shade");
@@ -252,6 +258,7 @@ public final class CoverPush {
             return;
         }
         AodColour.measureCover(full);
+        measureLyricTint(art);
         if (Main.sCoverMode) AodColour.recolorClock();
         if (frostTask != null) {
             // Up before the JPEG: the view is this process's own, and only reads `full`, which
@@ -1290,6 +1297,40 @@ public final class CoverPush {
     /** The composition the tint is read from, at 1/TINT_SCALE of the screen. Worker only. */
     private static Bitmap sTintPic;
     private static final int TINT_SCALE = 4;
+    /** Last album art extracted for lock screen lyrics, cached per artwork. Worker thread only. */
+    private static String sLyricTintKey = "";
+    private static int sCachedLyricTint;
+    private static float sCachedLyricLuma = Float.NaN;
+
+    /**
+     * Extracts the album cover's dominant colour and average luminance for lock screen lyrics,
+     * independent of the clock's top-band sample. Cached per artwork so bias or re-entry pushes
+     * reuse the previous result at zero cost.
+     */
+    private static void measureLyricTint(Bitmap art) {
+        if (art == null || art.isRecycled()) return;
+        try {
+            String key = artPrint(art) + ":" + art.getWidth() + "x" + art.getHeight();
+            if (key.equals(sLyricTintKey) && sCachedLyricTint != 0) {
+                Main.sLyricTint = sCachedLyricTint;
+                Main.sLyricBgLuma = sCachedLyricLuma;
+                LockLyrics.onTintChanged();
+                return;
+            }
+            com.os4.musiccover.lyrics.LyricPalette.Sample sample =
+                    com.os4.musiccover.lyrics.LyricPalette.extract(art);
+            sLyricTintKey = key;
+            sCachedLyricTint = sample.seed;
+            sCachedLyricLuma = sample.luma;
+            Main.sLyricTint = sample.seed;
+            Main.sLyricBgLuma = sample.luma;
+            LockLyrics.onTintChanged();
+            Xp.log(Main.TAG + "lyric tint #" + Integer.toHexString(sample.seed)
+                    + " luma=" + String.format(java.util.Locale.US, "%.2f", sample.luma));
+        } catch (Throwable t) {
+            Xp.w(Main.TAG + "lyric tint failed: " + t);
+        }
+    }
     /**
      * The size of that push, and the track it belonged to, so a WORSE source for the same track
      * can be refused.
@@ -1417,12 +1458,13 @@ public final class CoverPush {
                     // be the last album, and a guess that misses is work for nothing.
                     Bitmap art = AlbumArt.albumArt(ctx, false);
                     if (art == null) return;
+                    Main.refreshScreenSize(ctx);
                     int w = Main.sScreenW, h = Main.sScreenH;
                     boolean card = Settings.COVER_STYLE.get().mode == CoverCardStyle.CARD;
                     String key = preKey(art, w, h, card);
                     long now = android.os.SystemClock.uptimeMillis();
                     if (key.equals(sPreKey) && now - sPreAt < PRE_RESEND_MS) return;
-                    Bitmap src = CoverCompose.prepareSource(art, w);
+                    Bitmap src = CoverCompose.prepareSource(art, w, h);
                     java.io.File f = new java.io.File(SHARE_DIR, SHARE_PRE_SOURCE);
                     CoverCompose.writeSource(f, src, w, h, Settings.BIAS.get());
                     Intent out = wallpaperIntent("precompose");

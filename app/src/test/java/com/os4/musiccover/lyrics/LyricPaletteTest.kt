@@ -29,4 +29,47 @@ class LyricPaletteTest {
         assertEquals(-1, palette.bgDim)
         assertEquals(-1, palette.bgLit)
     }
+
+    @Test fun complementaryCoverDoesNotWashOutToGrey() {
+        val pixels = IntArray(400) { idx ->
+            if (idx < 200) 0xffd93829.toInt() else 0xff26c7d6.toInt()
+        }
+        val sample = LyricPalette.extract(pixels)
+        assertNotEquals(0, sample.seed)
+        val hct = Hct.fromInt(sample.seed)
+        assertTrue("Expected vivid seed chroma, got ${hct.chroma}", hct.chroma > 25.0)
+    }
+
+    @Test fun monochromeCoverFallsBackToNeutralNotBlue() {
+        val pixels = IntArray(256) { 0xffe6e6e6.toInt() }
+        val sample = LyricPalette.extract(pixels)
+        val hct = Hct.fromInt(sample.seed)
+        assertTrue("Expected neutral chroma, got ${hct.chroma}", hct.chroma < 5.0)
+        assertTrue("Expected bright luma, got ${sample.luma}", sample.luma > 0.85f)
+    }
+
+    @Test fun brightCoverLiftsHctTonesWhilePreservingHierarchy() {
+        val seed = 0xff9432ac.toInt()
+        val dark = LyricPalette.colors(seed, 0.25f)
+        val threshold = LyricPalette.colors(seed, 0.45f)
+        val bright = LyricPalette.colors(seed, 0.95f)
+
+        assertEquals(dark.mainLit, threshold.mainLit)
+        assertEquals(dark.mainDim, threshold.mainDim)
+        assertEquals(dark.bgLit, threshold.bgLit)
+        assertEquals(dark.bgDim, threshold.bgDim)
+
+        val darkMainLitTone = Hct.fromInt(dark.mainLit).tone
+        val brightMainLitTone = Hct.fromInt(bright.mainLit).tone
+        val darkMainDimTone = Hct.fromInt(dark.mainDim).tone
+        val brightMainDimTone = Hct.fromInt(bright.mainDim).tone
+        val brightBgLitTone = Hct.fromInt(bright.bgLit).tone
+        val brightBgDimTone = Hct.fromInt(bright.bgDim).tone
+
+        assertTrue(brightMainLitTone > darkMainLitTone + 5.0)
+        assertTrue(brightMainDimTone > darkMainDimTone + 6.0)
+        assertTrue(brightMainLitTone > brightBgLitTone)
+        assertTrue(brightBgLitTone > brightMainDimTone)
+        assertTrue(brightMainDimTone > brightBgDimTone)
+    }
 }

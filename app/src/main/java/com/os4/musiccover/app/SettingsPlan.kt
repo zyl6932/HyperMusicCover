@@ -32,6 +32,7 @@ internal object SettingsPlan {
         SettingSpec.FADE_WALLPAPER,
         SettingSpec.MOTION,
         SettingSpec.MOTION_ON_DATA,
+        SettingSpec.HD_COVER,
         SettingSpec.VIDEO_FADE,
         SettingSpec.FADE_MODE,
         SettingSpec.HIDE_FP,

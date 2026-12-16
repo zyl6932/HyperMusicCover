@@ -10,6 +10,8 @@
     <string name="about_feedback">反馈与建议</string>
     <string name="about_feedback_summary">https://github.com/zyl6932/HyperMusicCover/issues</string>
     <string name="cover_bias">封面纵向位置</string>
+    <string name="cover_hd">高清封面增强</string>
+    <string name="cover_hd_summary">封面分辨率偏低时，自动从播放器链接或 Apple Music / 网易云获取高清原图并缓存</string>
     <string name="cover_motion">动态封面</string>
     <string name="cover_motion_on_data">使用流量下载</string>
     <string name="cover_enabled">启用音乐锁屏封面</string>

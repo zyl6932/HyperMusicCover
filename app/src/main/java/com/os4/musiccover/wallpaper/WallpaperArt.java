@@ -436,6 +436,7 @@ public final class WallpaperArt {
                         return;
                     }
                     long key = CoverCompose.sourceKey(s, cardMode);
+                    WallpaperVideo.setDisplaySize(s.w, s.h);
                     int targetW = composeWidth(s);
                     int targetH = composeHeight(s);
                     Composed hit = composedFor(key, targetW, targetH);
@@ -464,6 +465,7 @@ public final class WallpaperArt {
                     WallpaperProbe.sTmFrosted = SystemClock.uptimeMillis();
                     keepComposed(made, 0L);
                     saveSourceLater(c, s, cardMode);
+                    precomposeAltOrientation(s, cardMode, seq, targetW, targetH);
                 } catch (Throwable t) {
                     Xp.w(WallpaperProbe.TAG + "composing from the source failed: " + t);
                     WallpaperProbe.sComposing.decrementAndGet();
@@ -537,7 +539,8 @@ public final class WallpaperArt {
     /**
      * Composing directly at the wallpaper texture's reported size avoids an extra main-thread
      * centerCrop, keeps applyKept() matching, and lets lyric frosting stay off the main thread on
-     * devices whose texture width is aligned narrower than the screen (e.g. 1216 vs 1220).
+     * devices whose texture width is aligned narrower than the screen (e.g. 1216 vs 1220), and on
+     * tablets whose wallpaper texture stays landscape (e.g. 3048x2032) even in portrait.
      */
     private static int composeWidth(CoverCompose.Source s) {
         return !VideoTakeover.videoPath() && WallpaperProbe.sReportedW > 0 && WallpaperProbe.sReportedH > 0
@@ -549,21 +552,196 @@ public final class WallpaperArt {
                 ? WallpaperProbe.sReportedH : s.h;
     }
 
+    private static volatile int sLiveDispW, sLiveDispH;
+
+    /**
+     * Reads the current display bounds synchronously from DisplayManager (zero broadcast lag).
+     * Inside onSurfaceCreated() during a tablet rotation, ACTION_CONFIGURATION_CHANGED is still
+     * ~450-500ms away, while Display.getRealSize() already reports the new rotated dimensions.
+     */
+    @SuppressWarnings("deprecation")
+    public static void syncLiveDisplaySize(Context ctx) {
+        if (ctx == null) return;
+        try {
+            android.hardware.display.DisplayManager dm =
+                    ctx.getSystemService(android.hardware.display.DisplayManager.class);
+            android.view.Display d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (d != null) {
+                android.graphics.Point p = new android.graphics.Point();
+                d.getRealSize(p);
+                if (p.x > 0 && p.y > 0) {
+                    sLiveDispW = p.x;
+                    sLiveDispH = p.y;
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            android.util.DisplayMetrics m = ctx.getResources().getDisplayMetrics();
+            if (m.widthPixels > 0 && m.heightPixels > 0) {
+                sLiveDispW = m.widthPixels;
+                sLiveDispH = m.heightPixels;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static int liveDisplayW() {
+        return sLiveDispW;
+    }
+
+    public static int liveDisplayH() {
+        return sLiveDispH;
+    }
+
+    /**
+     * Called on the GL thread right before the keyguard texture is uploaded (T = 0ms of a
+     * rotation). If the display has already rotated to the opposite orientation and the
+     * precomposed bitmap for that orientation is ready in sAltComposed, swaps sArt in place so
+     * the very first rotated frame draws the right layout with zero post-rotation size jump.
+     */
+    public static void adoptLiveOrientationForUpload() {
+        syncLiveDisplaySize(WallpaperProbe.sCtx);
+        int dw = sLiveDispW, dh = sLiveDispH;
+        if (dw <= 0 || dh <= 0) return;
+        WallpaperVideo.setDisplaySizeImmediate(dw, dh);
+        if (WallpaperProbe.sArt == null || VideoTakeover.videoPath()) return;
+        Composed cur = WallpaperProbe.sComposed;
+        if (cur == null || cur.source == null) return;
+        if ((cur.source.w > cur.source.h) == (dw > dh)) return;
+        Composed alt = sAltComposed;
+        if (alt != null && alt.source != null && !alt.sharp.isRecycled()
+                && (alt.source.w > alt.source.h) == (dw > dh)) {
+            WallpaperProbe.sComposed = alt;
+            sAltComposed = cur;
+            WallpaperProbe.sArt = alt.sharp;
+            WallpaperProbe.sFitted = null;
+            WallpaperProbe.sFittedOf = null;
+            if (WallpaperProbe.sLyricBlur && !frostedHas(alt.sharp)) {
+                cacheFrosted(alt.sharp, frostOf(alt, alt.sharp.getWidth(), alt.sharp.getHeight()));
+            }
+            Xp.log(WallpaperProbe.TAG + "rotation upload hit precomposed " + dw + "x" + dh + " at T=0ms");
+        } else {
+            // Not precomposed yet: kick off recompose right away without waiting 500ms for broadcast.
+            onDisplayRotated(dw, dh);
+        }
+    }
+
+    /**
+     * Pre-composes the swapped orientation in the background right after a cover loads, so the
+     * very first rotation on a tablet hits sAltComposed at T = 0ms with zero recomposition lag.
+     */
+    private static void precomposeAltOrientation(final CoverCompose.Source s,
+                                                 final boolean cardMode,
+                                                 final int seq,
+                                                 final int targetW,
+                                                 final int targetH) {
+        if (s == null || s.src == null || s.src.isRecycled() || s.w <= 0 || s.h <= 0 || s.w == s.h) {
+            return;
+        }
+        composer().post(() -> {
+            if (seq != WallpaperProbe.sSrcSeq || WallpaperProbe.sArt == null) return;
+            try {
+                CoverCompose.Source altSrc = new CoverCompose.Source(s.src, s.h, s.w, s.bias);
+                long altKey = CoverCompose.sourceKey(altSrc, cardMode);
+                if (composedFor(altKey, targetW, targetH) != null) return;
+                Composed made = compose(altSrc, cardMode, altKey, targetW, targetH);
+                made.source = altSrc;
+                if (seq == WallpaperProbe.sSrcSeq) {
+                    sAltComposed = made;
+                    Xp.log(WallpaperProbe.TAG + "precomposed alt orientation " + s.h + "x" + s.w
+                            + " in texture " + targetW + "x" + targetH);
+                }
+            } catch (Throwable t) {
+                Xp.log(WallpaperProbe.TAG + "alt orientation precompose skipped: " + t);
+            }
+        });
+    }
+
+    /**
+     * Called when the display configuration rotates while a cover is on screen.
+     * Updates WallpaperVideo immediately and re-composes the still cover from the kept source
+     * into the current texture using the new display viewport dimensions.
+     */
+    public static void onDisplayRotated(final int dispW, final int dispH) {
+        if (dispW <= 0 || dispH <= 0) return;
+        WallpaperVideo.setDisplaySize(dispW, dispH);
+        if (WallpaperProbe.sArt == null || VideoTakeover.videoPath()) return;
+        final Composed cur = WallpaperProbe.sComposed;
+        final CoverCompose.Source src = cur == null ? null : cur.source;
+        if (src == null || src.src == null || src.src.isRecycled()) return;
+        if ((src.w > src.h) == (dispW > dispH)) return;
+        final boolean cardMode = WallpaperProbe.sCardMode;
+        final int seq = ++WallpaperProbe.sSrcSeq;
+        WallpaperProbe.sComposing.incrementAndGet();
+        boolean posted = composer().post(() -> {
+            try {
+                if (seq != WallpaperProbe.sSrcSeq || WallpaperProbe.sArt == null) {
+                    WallpaperProbe.sComposing.decrementAndGet();
+                    return;
+                }
+                CoverCompose.Source rotated = new CoverCompose.Source(src.src, dispW, dispH, src.bias);
+                int targetW = composeWidth(rotated);
+                int targetH = composeHeight(rotated);
+                long ck = CoverCompose.sourceKey(rotated, cardMode);
+                Composed hit = composedFor(ck, targetW, targetH);
+                Composed made = hit != null ? hit : compose(rotated, cardMode, ck, targetW, targetH);
+                made.source = rotated;
+                if (WallpaperProbe.sLyricBlurWant && !frostedHas(made.sharp)) {
+                    cacheFrosted(made.sharp, frostOf(made, targetW, targetH));
+                }
+                keepComposed(made, 0L);
+                final Bitmap b = made.sharp;
+                Runnable apply = () -> {
+                    try {
+                        if (seq != WallpaperProbe.sSrcSeq || WallpaperProbe.sArt == null) return;
+                        Xp.log(WallpaperProbe.TAG + "recomposed cover for display " + dispW + "x" + dispH
+                                + " in texture " + targetW + "x" + targetH
+                                + (hit != null ? " (cached)" : ""));
+                        WallpaperProbe.applyArt(b, true, true);
+                    } finally {
+                        WallpaperProbe.sComposing.decrementAndGet();
+                    }
+                };
+                if (!Gen.post(apply)) WallpaperProbe.sComposing.decrementAndGet();
+            } catch (Throwable t) {
+                Xp.w(WallpaperProbe.TAG + "recompose on display rotation failed: " + t);
+                WallpaperProbe.sComposing.decrementAndGet();
+            }
+        });
+        if (!posted) WallpaperProbe.sComposing.decrementAndGet();
+    }
+
+    /** Second kept composition slot (e.g. the other orientation on a rotating tablet). */
+    private static volatile Composed sAltComposed;
+
     private static Composed composedFor(long key, int w, int h) {
         Composed c = WallpaperProbe.sComposed;
-        return c != null && c.key == key && !c.sharp.isRecycled()
-                && c.sharp.getWidth() == w && c.sharp.getHeight() == h ? c : null;
+        if (c != null && c.key == key && !c.sharp.isRecycled()
+                && c.sharp.getWidth() == w && c.sharp.getHeight() == h) {
+            return c;
+        }
+        Composed alt = sAltComposed;
+        if (alt != null && alt.key == key && !alt.sharp.isRecycled()
+                && alt.sharp.getWidth() == w && alt.sharp.getHeight() == h) {
+            return alt;
+        }
+        return null;
     }
 
     private static Composed compose(CoverCompose.Source s, boolean cardMode, long key, int w, int h) {
-        Bitmap sharp = cardMode ? CoverCompose.cardBackground(s.src, w, h)
-                : CoverCompose.composeWallpaper(s.src, w, h, s.bias);
-        Bitmap frost = CoverCompose.frostedSmallFor(s.src, w, h, cardMode ? 0.5f : s.bias);
+        WallpaperVideo.setDisplaySize(s.w, s.h);
+        Bitmap sharp = cardMode ? CoverCompose.cardBackground(s.src, w, h, s.w, s.h)
+                : CoverCompose.composeWallpaper(s.src, w, h, s.w, s.h, s.bias);
+        Bitmap frost = CoverCompose.frostedSmallFor(s.src, w, h, s.w, s.h, cardMode ? 0.5f : s.bias);
         return new Composed(key, sharp, frost);
     }
 
     /** Keeps [c]; with [dropAfterMs] above 0, lets it go then unless a cover is showing it. */
     private static void keepComposed(Composed c, long dropAfterMs) {
+        Composed prev = WallpaperProbe.sComposed;
+        if (prev != null && prev != c) sAltComposed = prev;
         WallpaperProbe.sComposed = c;
         composer().removeCallbacks(DROP_COMPOSED);
         if (dropAfterMs > 0L) composer().postDelayed(DROP_COMPOSED, dropAfterMs);
@@ -582,6 +760,7 @@ public final class WallpaperArt {
             // On screen again: the cover going off says when to start counting.
             if (c == null || WallpaperProbe.sArt == c.sharp) return;
             WallpaperProbe.sComposed = null;
+            sAltComposed = null;
             Xp.log(WallpaperProbe.TAG + "kept composition let go");
         }
     };
@@ -637,6 +816,7 @@ public final class WallpaperArt {
                     CoverCompose.Source s = CoverCompose.readSource(new File(path));
                     if (s == null) return;
                     long key = CoverCompose.sourceKey(s, cardMode);
+                    WallpaperVideo.setDisplaySize(s.w, s.h);
                     int targetW = composeWidth(s);
                     int targetH = composeHeight(s);
                     Composed have = composedFor(key, targetW, targetH);

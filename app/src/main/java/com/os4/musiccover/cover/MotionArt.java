@@ -56,7 +56,7 @@ public final class MotionArt {
             + "(KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
     private static final String[] STOREFRONTS = {"cn", "us"};
     /** Candidates whose album page is read, per storefront. Each one is a ~500KB page. */
-    private static final int MAX_CANDIDATES = 3;
+    private static final int MAX_CANDIDATES = 5;
     private static volatile java.util.concurrent.ExecutorService sPool;
 
     /**
@@ -76,8 +76,8 @@ public final class MotionArt {
         }
         return p;
     }
-    private static final int MAX_SIDE = 1080;
-    private static final long MAX_BYTES = 40L * 1024 * 1024;
+    private static final int MAX_SIDE = 2160;
+    private static final long MAX_BYTES = 80L * 1024 * 1024;
     /** A track whose length is known has to land within this of the store's. */
     private static final long DURATION_SLACK_MS = 3000L;
 
@@ -107,21 +107,44 @@ public final class MotionArt {
     /**
      * The album this track is on and its motion artwork, or null when the store has the track
      * but no motion artwork for it, or does not have the track at all.
+     *
+     * When the player provides an album name, we first search directly for that album edition
+     * (album + artist) and never fall back to a different edition (e.g. Speak Now vs Deluxe).
      */
     static Found find(String title, String artist, String album, long durationMs)
             throws Transient {
-        String term = (title + " " + firstArtist(artist)).trim();
+        boolean hasAlbum = !norm(AlbumMatch.stripSingleEp(album)).isEmpty();
         boolean anyAnswer = false;
         for (String cc : STOREFRONTS) {
+            if (hasAlbum) {
+                String albumTerm = (AlbumMatch.stripSingleEp(album) + " " + firstArtist(artist)).trim();
+                String albSearch = fetch("https://music.apple.com/" + cc + "/search?term="
+                        + enc(albumTerm), "album search " + cc);
+                if (albSearch != null) {
+                    anyAnswer = true;
+                    List<String> albumIds = albumsOf(albSearch, album, artist);
+                    Xp.log("[" + TAG + "] " + cc + ": " + albumIds.size() + " album(s) matching \""
+                            + album + "\"");
+                    Found direct = checkAlbumCandidates(cc, albumIds, title, album, durationMs);
+                    if (direct != null) return direct;
+                }
+            }
+
+            String term = hasAlbum
+                    ? (title + " " + AlbumMatch.stripSingleEp(album) + " " + firstArtist(artist)).trim()
+                    : (title + " " + firstArtist(artist)).trim();
             String page = fetch("https://music.apple.com/" + cc + "/search?term="
                     + enc(term), "search " + cc);
             if (page == null) continue;
             anyAnswer = true;
             List<String[]> songs = songsOf(page, title, artist);
+            if (songs.isEmpty() && hasAlbum) {
+                String plainTerm = (title + " " + firstArtist(artist)).trim();
+                String plainPage = fetch("https://music.apple.com/" + cc + "/search?term="
+                        + enc(plainTerm), "search plain " + cc);
+                if (plainPage != null) songs = songsOf(plainPage, title, artist);
+            }
             Xp.log("[" + TAG + "] " + cc + ": " + songs.size() + " song(s) titled like it");
-            Found fallback = null;
-            // The candidates' album pages all at once - each is ~500KB and they were the bulk of
-            // a lookup's time one after another - and then judged in the search's order.
             List<java.util.concurrent.Future<String>> pages = new ArrayList<>();
             for (int k = 0; k < songs.size() && k < MAX_CANDIDATES; k++) {
                 final String url = "https://music.apple.com/" + cc + "/album/" + songs.get(k)[1];
@@ -149,30 +172,116 @@ public final class MotionArt {
                 JSONObject header = header(sections);
                 String albumTitle = header == null ? "" : header.optString("title", "");
                 String master = header == null ? null : motionSquare(header);
-                boolean sameAlbum = !norm(album).isEmpty()
-                        && norm(stripEdition(albumTitle)).equals(norm(stripEdition(album)));
+                boolean sameAlbum = AlbumMatch.matches(albumTitle, album);
                 Xp.log("[" + TAG + "] album " + s[1] + " \"" + albumTitle + "\" sameAlbum="
                         + sameAlbum + " motion=" + (master != null));
-                if (sameAlbum || norm(album).isEmpty()) {
-                    // The album the player names, or no name to go by: this is the one, motion
-                    // artwork or not. A different album's video is not taken in its place.
+                if (sameAlbum) {
+                    // Exact album edition matched: return its motion artwork if present,
+                    // never substitute another edition's video.
                     return master == null ? null : new Found(s[1], albumTitle, master);
                 }
-                // Same title, same artist, same length, another album: a single, a deluxe
-                // edition, a compilation. Kept in case the player's album is not in this store
-                // at all - as when its name is in the other script.
-                if (fallback == null && master != null) {
-                    fallback = new Found(s[1], albumTitle, master);
-                }
-            }
-            if (fallback != null) {
-                Xp.log("[" + TAG + "] the player's album was not found; using \""
-                        + fallback.albumTitle + "\"");
-                return fallback;
             }
         }
         if (!anyAnswer) throw new Transient("no storefront answered");
         return null;
+    }
+
+    private static Found checkAlbumCandidates(String cc, List<String> albumIds, String title,
+                                              String album, long durationMs) {
+        int count = Math.min(albumIds.size(), 3);
+        if (count == 0) return null;
+        List<java.util.concurrent.Future<String>> pages = new ArrayList<>();
+        for (int k = 0; k < count; k++) {
+            final String id = albumIds.get(k);
+            final String url = "https://music.apple.com/" + cc + "/album/" + id;
+            pages.add(pool().submit(() -> fetch(url, "album " + id)));
+        }
+        String wantTrack = norm(stripFeat(title));
+        for (int k = 0; k < count; k++) {
+            String id = albumIds.get(k);
+            String albumPage;
+            try {
+                albumPage = pages.get(k).get();
+            } catch (Throwable t) {
+                albumPage = null;
+            }
+            if (albumPage == null) continue;
+            JSONArray sections = sections(albumPage);
+            if (sections == null) continue;
+            JSONObject header = header(sections);
+            String albumTitle = header == null ? "" : header.optString("title", "");
+            if (!AlbumMatch.matches(albumTitle, album)) continue;
+            if (!wantTrack.isEmpty()) {
+                long trackDur = trackDurationByTitle(sections, wantTrack);
+                if (trackDur < 0) {
+                    Xp.log("[" + TAG + "] album " + id + " \"" + albumTitle
+                            + "\" does not contain track \"" + title + "\"");
+                    continue;
+                }
+                if (durationMs > 0 && trackDur > 0
+                        && Math.abs(trackDur - durationMs) > DURATION_SLACK_MS) {
+                    continue;
+                }
+            }
+            String master = header == null ? null : motionSquare(header);
+            Xp.log("[" + TAG + "] direct album " + id + " \"" + albumTitle + "\" motion="
+                    + (master != null));
+            if (master != null) return new Found(id, albumTitle, master);
+        }
+        return null;
+    }
+
+    /** The search page's albums matching `album` and loosely `artist`, as albumIds. */
+    private static List<String> albumsOf(String page, String album, String artist) {
+        List<String> out = new ArrayList<>();
+        JSONArray sections = sections(page);
+        if (sections == null) return out;
+        String who = norm(firstArtist(artist));
+        for (int i = 0; i < sections.length(); i++) {
+            JSONObject sec = sections.optJSONObject(i);
+            if (sec == null) continue;
+            JSONArray items = sec.optJSONArray("items");
+            if (items == null) continue;
+            for (int k = 0; k < items.length(); k++) {
+                JSONObject it = items.optJSONObject(k);
+                if (it == null) continue;
+                JSONObject cd = it.optJSONObject("contentDescriptor");
+                if (cd == null || !"album".equals(cd.optString("kind"))) continue;
+                if (!AlbumMatch.matches(it.optString("title", ""), album)) continue;
+                String by = subtitleArtist(it);
+                if (!who.isEmpty() && !by.isEmpty() && !norm(by).contains(who)
+                        && !who.contains(norm(by))) {
+                    continue;
+                }
+                Matcher m = ALBUM_PAGE_URL.matcher(cd.optString("url", ""));
+                if (!m.find()) continue;
+                String id = m.group(1);
+                if (!out.contains(id)) out.add(id);
+            }
+        }
+        return out;
+    }
+
+    /** Returns >=0 duration (0 if unlisted) when a track with `wantNormTitle` is on the album, else -1. */
+    private static long trackDurationByTitle(JSONArray sections, String wantNormTitle) {
+        boolean sawTrackList = false;
+        for (int i = 0; i < sections.length(); i++) {
+            JSONObject s = sections.optJSONObject(i);
+            if (s == null || !s.optString("id").startsWith("track-list")) continue;
+            JSONArray items = s.optJSONArray("items");
+            if (items == null) continue;
+            sawTrackList = true;
+            for (int k = 0; k < items.length(); k++) {
+                JSONObject it = items.optJSONObject(k);
+                if (it == null) continue;
+                String t = norm(stripFeat(it.optString("title", "")));
+                if (t.equals(wantNormTitle) || t.contains(wantNormTitle) || wantNormTitle.contains(t)) {
+                    return it.optLong("duration", 0L);
+                }
+            }
+        }
+        // If page shape had no track-list section at all, don't reject an exact album match.
+        return sawTrackList ? -1L : 0L;
     }
 
     /** The search page's songs titled like this one, as {songId, albumId}, in its order. */
@@ -211,6 +320,7 @@ public final class MotionArt {
     }
 
     private static final Pattern ALBUM_URL = Pattern.compile("/album/(?:[^/?]+/)?(\\d+)\\?i=(\\d+)");
+    private static final Pattern ALBUM_PAGE_URL = Pattern.compile("/album/(?:[^/?]+/)?(\\d+)(?:[/?#]|$)");
 
     private static String subtitleArtist(JSONObject it) {
         JSONArray links = it.optJSONArray("subtitleLinks");
@@ -348,7 +458,7 @@ public final class MotionArt {
         if (m3u == null) throw new Transient("master");
         String variant = pickVariant(master, m3u);
         if (variant == null) {
-            Xp.log("[" + TAG + "] no H.264 SDR variant at or under " + MAX_SIDE);
+            Xp.log("[" + TAG + "] no H.264/HEVC SDR variant at or under " + MAX_SIDE);
             return false;
         }
         String media = fetch(variant, "media playlist");
@@ -397,13 +507,14 @@ public final class MotionArt {
     }
 
     /**
-     * The H.264 SDR stream at the largest size up to MAX_SIDE, the leanest of those at that
-     * size. Apple lists several bitrates per size; the card is not 1080 wide anyway.
+     * The highest-resolution SDR stream (HEVC or H.264) up to MAX_SIDE, and the highest bitrate
+     * at that size so tablet full-screen and card covers stay sharp.
      */
     private static String pickVariant(String base, String m3u) {
         String best = null;
         int bestSide = 0;
-        long bestBw = Long.MAX_VALUE;
+        long bestBw = -1L;
+        String bestDesc = null;
         String[] lines = m3u.split("\n");
         for (int i = 0; i + 1 < lines.length; i++) {
             String l = lines[i].trim();
@@ -412,8 +523,10 @@ public final class MotionArt {
             String range = attr(l, "VIDEO-RANGE");
             String res = attr(l, "RESOLUTION");
             long bw = parseLong(attr(l, "BANDWIDTH"));
-            if (codecs == null || !codecs.startsWith("avc1") || !"SDR".equals(range)
-                    || res == null) {
+            boolean supportedCodec = codecs != null
+                    && (codecs.startsWith("avc1") || codecs.startsWith("hvc1")
+                    || codecs.startsWith("hev1"));
+            if (!supportedCodec || !"SDR".equals(range) || res == null) {
                 continue;
             }
             String[] wh = res.split("x");
@@ -421,11 +534,15 @@ public final class MotionArt {
             int w = (int) parseLong(wh[0]), h = (int) parseLong(wh[1]);
             int side = Math.max(w, h);
             if (side > MAX_SIDE || w <= 0 || h <= 0) continue;
-            if (side > bestSide || (side == bestSide && bw < bestBw)) {
+            if (side > bestSide || (side == bestSide && bw > bestBw)) {
                 best = resolve(base, lines[i + 1].trim());
                 bestSide = side;
                 bestBw = bw;
+                bestDesc = res + " " + codecs + " " + (bw / 1000) + "kbps";
             }
+        }
+        if (bestDesc != null) {
+            Xp.log("[" + TAG + "] picked variant: " + bestDesc);
         }
         return best;
     }
@@ -517,12 +634,12 @@ public final class MotionArt {
             int track = -1;
             for (int i = 0; i < ex.getTrackCount(); i++) {
                 String mime = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
-                if (mime != null && mime.startsWith("video/avc")) {
+                if (mime != null && (mime.startsWith("video/avc") || mime.startsWith("video/hevc"))) {
                     track = i;
                     break;
                 }
             }
-            if (track < 0) throw new java.io.IOException("no H.264 track");
+            if (track < 0) throw new java.io.IOException("no H.264/HEVC track");
             ex.selectTrack(track);
             MediaFormat fmt = ex.getTrackFormat(track);
             mux = new MediaMuxer(dst.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);

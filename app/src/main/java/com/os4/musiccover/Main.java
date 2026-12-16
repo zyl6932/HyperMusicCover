@@ -11,6 +11,7 @@ import com.os4.musiccover.clock.ClockViews;
 import com.os4.musiccover.cover.AlbumArt;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverCardStyle;
+import com.os4.musiccover.cover.CoverCompose;
 import com.os4.musiccover.cover.CoverMorphLayer;
 import com.os4.musiccover.cover.CoverMorphMotion;
 import com.os4.musiccover.cover.CoverMorphRoute;
@@ -213,6 +214,10 @@ public class Main extends XposedModule {
      * make the glyphs flip dark over a light cover.
      */
     public static volatile int sCoverTint;
+    /** Dominant colour extracted from the album art for lock screen lyrics. 0 = none. */
+    public static volatile int sLyricTint;
+    /** Average Rec. 709 luminance (0..1) of the album art for lyric tone adaptation. */
+    public static volatile float sLyricBgLuma = Float.NaN;
     /** From a debug op, so a colour can be tried without hunting for the artwork that gives it. */
     static volatile int sCoverTintOverride;
     /**
@@ -2504,6 +2509,10 @@ public class Main extends XposedModule {
         captureScreenSize(v.getResources());
     }
 
+    public static void refreshScreenSize(Context ctx) {
+        if (ctx != null) captureScreenSize(ctx);
+    }
+
     private static void captureScreenSize(Context ctx) {
         captureScreenSize(ctx.getResources());
     }
@@ -2684,8 +2693,10 @@ public class Main extends XposedModule {
         // wallpaper coming back even less than it described the old one. Dropped at the start:
         // the clock is at its smallest now, so the colour going back to the OEM's is at its
         // least visible.
-        if (sCoverTint != 0) {
+        if (sCoverTint != 0 || sLyricTint != 0 || !Float.isNaN(sLyricBgLuma)) {
             sCoverTint = 0;
+            sLyricTint = 0;
+            sLyricBgLuma = Float.NaN;
             AodColour.recolorClock();
         }
         Diagnostics.armTransitionTrace("leaving cover mode");
@@ -3175,10 +3186,14 @@ public class Main extends XposedModule {
     public static CoverMorphMotion.Box coverMorphTarget(Bitmap art) {
         if (art == null || art.isRecycled()) return null;
         if (Settings.COVER_STYLE.get().mode == CoverCardStyle.FULL) {
-            if (sScreenW <= 0 || sScreenH <= 0 || art.getWidth() <= 0) return null;
-            float height = art.getHeight() * (sScreenW / (float) art.getWidth());
-            float top = (sScreenH - height) * Math.max(0f, Math.min(1f, Settings.BIAS.get()));
-            return new CoverMorphMotion.Box(0f, top, sScreenW, height);
+            if (sContainer != null) captureScreenSize(sContainer);
+            else if (sAppCtx != null) captureScreenSize(sAppCtx);
+            if (sScreenW <= 0 || sScreenH <= 0 || art.getWidth() <= 0 || art.getHeight() <= 0) {
+                return null;
+            }
+            CoverCompose.BandLayout layout = CoverCompose.bandLayout(
+                    art.getWidth(), art.getHeight(), sScreenW, sScreenH, Settings.BIAS.get());
+            return new CoverMorphMotion.Box(layout.left, layout.top, layout.width, layout.height);
         }
         ViewGroup layer = CoverPush.coverLayer();
         if (layer == null || layer.getWidth() <= 0 || layer.getHeight() <= 0) return null;
@@ -4719,6 +4734,22 @@ public class Main extends XposedModule {
         if (!sCoverMode || !sScreenOn) return 0;
         int forced = sCoverTintOverride;
         return forced != 0 ? forced : sCoverTint;
+    }
+
+    /** The album art's dominant colour for lock screen lyrics, or 0 when unavailable. */
+    public static int lyricTint() {
+        if (!sCoverMode || !sScreenOn) return 0;
+        int forced = sCoverTintOverride;
+        if (forced != 0) return forced;
+        return sLyricTint != 0 ? sLyricTint : sCoverTint;
+    }
+
+    /** Average album art luminance (0..1) for lyric contrast adaptation, or NaN when unknown. */
+    public static float lyricBgLuma() {
+        if (!sCoverMode || !sScreenOn) return Float.NaN;
+        int forced = sCoverTintOverride;
+        if (forced != 0) return com.os4.musiccover.lyrics.LyricPalette.lumaOf(forced);
+        return sLyricBgLuma;
     }
 
     /**

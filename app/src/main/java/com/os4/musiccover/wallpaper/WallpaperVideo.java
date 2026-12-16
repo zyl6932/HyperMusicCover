@@ -2,6 +2,7 @@ package com.os4.musiccover.wallpaper;
 
 import com.os4.musiccover.Gen;
 import com.os4.musiccover.Xp;
+import com.os4.musiccover.cover.CoverCompose;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -66,6 +67,8 @@ public final class WallpaperVideo {
     private static BroadcastReceiver sScreen;
     /** Where the sharp band sits, as CoverCompose's bias. */
     private static volatile float sBias = 0.25f;
+    /** Logical display viewport size (may differ from texture size on fixed-texture tablets). */
+    private static volatile int sDispW, sDispH;
 
     // ---------------------------------------------------------------- shared
 
@@ -118,6 +121,13 @@ public final class WallpaperVideo {
 
     /** GL thread: a still's crossfade is running, and whether it began with video on screen. */
     private static boolean sInFade, sOverlay;
+    /** Smooth band-layout transition on the GL thread (e.g. tablet rotation or bias change). */
+    private static final float LAYOUT_ANIM_MS = 280f;
+    private static boolean sHasLayout;
+    private static long sLayoutAnimAt;
+    private static float sCurLeft, sCurTop, sCurW, sCurH, sCurFx, sCurFy;
+    private static float sFromLeft, sFromTop, sFromW, sFromH, sFromFx, sFromFy;
+    private static float sToLeft, sToTop, sToW, sToH, sToFx, sToFy;
     private static final float[] sStMatrix = new float[16];
     private static FloatBuffer sQuad;
     private static boolean sWarnedProgram;
@@ -141,6 +151,22 @@ public final class WallpaperVideo {
         sFrameWaiting = sCurrent;
         Xp.log(TAG + "bias " + bias);
         if (sOn) WallpaperEngines.videoFrame();
+    }
+
+    /** The display rotated: re-layout the motion cover inside the texture on the next frame. */
+    public static void setDisplaySize(int w, int h) {
+        if (w <= 0 || h <= 0 || (w == sDispW && h == sDispH)) return;
+        sDispW = w;
+        sDispH = h;
+        sFrameWaiting = sCurrent;
+        if (sOn) WallpaperEngines.videoFrame();
+    }
+
+    /** Synchronous update from the GL upload path (T = 0ms of a rotation) without requesting extra frames. */
+    static void setDisplaySizeImmediate(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        sDispW = w;
+        sDispH = h;
     }
 
     public static void start(Context ctx, String path, float bias) {
@@ -439,7 +465,8 @@ public final class WallpaperVideo {
                 return 0;
             }
             if (!sHasFrame) return 0;
-            if (fresh || sAlpha != was || sFrost != frostWas) {
+            boolean layoutMoving = stepLayout(now);
+            if (fresh || sAlpha != was || sFrost != frostWas || layoutMoving) {
                 long t0 = System.nanoTime();
                 compose(stillTex);
                 long ns = System.nanoTime() - t0;
@@ -447,9 +474,10 @@ public final class WallpaperVideo {
                 if (ns > sComposeMaxNs) sComposeMaxNs = ns;
                 sComposed++;
             }
-            // A fade in either direction asks for its own frames: a paused or stopped player
-            // sends none.
-            if (sAlpha != target || sFrost != frostTarget) WallpaperEngines.videoFrame();
+            // A fade or layout transition asks for its own frames: a paused player sends none.
+            if (sAlpha != target || sFrost != frostTarget || sLayoutAnimAt != 0L) {
+                WallpaperEngines.videoFrame();
+            }
             sDrawn++;
             return sFullTex;
         } catch (Throwable t) {
@@ -513,17 +541,77 @@ public final class WallpaperVideo {
         sFullH = h;
         sFullTex = texture2d(w, h);
         sFullFbo = fbo(sFullTex);
-        // CoverCompose blurs at 48 wide; the backdrop is a quarter of that again in each pass.
-        sSmallW = 48;
-        sSmallH = Math.max(1, Math.round(48f * h / w));
+        // Portrait uses 48 on the short side; landscape keeps a sharper mirror fill (224).
+        if (w <= h) {
+            sSmallW = 48;
+            sSmallH = Math.max(1, Math.round(48f * h / w));
+        } else {
+            sSmallH = 224;
+            sSmallW = Math.max(1, Math.round(224f * w / h));
+        }
         for (int i = 0; i < 2; i++) {
             sSmallTex[i] = texture2d(sSmallW, sSmallH);
             sSmallFbo[i] = fbo(sSmallTex[i]);
         }
         sHasFrame = false;
+        sHasLayout = false;
+        sLayoutAnimAt = 0L;
         // Same context, new size: the frame already in the SurfaceTexture is composed again.
         if (sCurrent) sFrameWaiting = true;
         Xp.log(TAG + "target " + w + "x" + h + ", backdrop " + sSmallW + "x" + sSmallH);
+    }
+
+    /** Advances the GL-thread band-layout interpolation; returns true if the layout moved. */
+    private static boolean stepLayout(long now) {
+        int dispW = WallpaperArt.liveDisplayW() > 0 ? WallpaperArt.liveDisplayW()
+                : (sDispW > 0 ? sDispW : sFullW);
+        int dispH = WallpaperArt.liveDisplayH() > 0 ? WallpaperArt.liveDisplayH()
+                : (sDispH > 0 ? sDispH : sFullH);
+        CoverCompose.BandLayout target = CoverCompose.bandLayout(
+                Math.max(1, sVideoW), Math.max(1, sVideoH), sFullW, sFullH, dispW, dispH, sBias);
+        if (!sHasLayout) {
+            sCurLeft = sToLeft = target.left;
+            sCurTop = sToTop = target.top;
+            sCurW = sToW = target.width;
+            sCurH = sToH = target.height;
+            sCurFx = sToFx = target.featherX;
+            sCurFy = sToFy = target.featherY;
+            sHasLayout = true;
+            sLayoutAnimAt = 0L;
+            return false;
+        }
+        boolean changed = Math.abs(target.left - sToLeft) > 0.5f
+                || Math.abs(target.top - sToTop) > 0.5f
+                || Math.abs(target.width - sToW) > 0.5f
+                || Math.abs(target.height - sToH) > 0.5f
+                || Math.abs(target.featherX - sToFx) > 0.5f
+                || Math.abs(target.featherY - sToFy) > 0.5f;
+        if (changed) {
+            sFromLeft = sCurLeft;
+            sFromTop = sCurTop;
+            sFromW = sCurW;
+            sFromH = sCurH;
+            sFromFx = sCurFx;
+            sFromFy = sCurFy;
+            sToLeft = target.left;
+            sToTop = target.top;
+            sToW = target.width;
+            sToH = target.height;
+            sToFx = target.featherX;
+            sToFy = target.featherY;
+            sLayoutAnimAt = now;
+        }
+        if (sLayoutAnimAt == 0L) return false;
+        float t = Math.min(1f, Math.max(0f, (now - sLayoutAnimAt) / LAYOUT_ANIM_MS));
+        float e = 1f - (1f - t) * (1f - t) * (1f - t);
+        sCurLeft = sFromLeft + (sToLeft - sFromLeft) * e;
+        sCurTop = sFromTop + (sToTop - sFromTop) * e;
+        sCurW = sFromW + (sToW - sFromW) * e;
+        sCurH = sFromH + (sToH - sFromH) * e;
+        sCurFx = sFromFx + (sToFx - sFromFx) * e;
+        sCurFy = sFromFy + (sToFy - sFromFy) * e;
+        if (t >= 1f) sLayoutAnimAt = 0L;
+        return true;
     }
 
     /** The three passes. Saves and puts back every piece of state the OEM's draw relies on. */
@@ -552,9 +640,6 @@ public final class WallpaperVideo {
         GLES20.glEnableVertexAttribArray(ATTR);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
 
-        float coverH = sFullW * (sVideoH / (float) Math.max(1, sVideoW));
-        float top = (sFullH - coverH) * Math.max(0f, Math.min(1f, sBias));
-
         // 1. The mirrored backdrop, small. Each small pixel averages a 4x4 grid of the video so
         //    the downscale does not shimmer from one frame to the next.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, sSmallFbo[0]);
@@ -565,15 +650,16 @@ public final class WallpaperVideo {
         GLES20.glUniformMatrix4fv(loc(sProgMirror, "uSt"), 1, false, sStMatrix, 0);
         GLES20.glUniform2f(loc(sProgMirror, "uSize"), sSmallW, sSmallH);
         GLES20.glUniform2f(loc(sProgMirror, "uFull"), sFullW, sFullH);
-        GLES20.glUniform2f(loc(sProgMirror, "uBand"), top, coverH);
+        GLES20.glUniform4f(loc(sProgMirror, "uBand"), sCurLeft, sCurTop, sCurW, sCurH);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
-        // 2. Box blur radius 4, three times each way - CoverCompose.blur(bg, 48, 4, 3).
+        // 2. Box blur radius 4: 3 passes in portrait (48, 4, 3), 2 passes in landscape (224, 4, 2).
         GLES20.glUseProgram(sProgBlur);
         GLES20.glUniform1i(loc(sProgBlur, "uTex"), 0);
         GLES20.glUniform2f(loc(sProgBlur, "uSize"), sSmallW, sSmallH);
         int dirLoc = loc(sProgBlur, "uDir");
-        for (int pass = 0; pass < 6; pass++) {
+        int blurSteps = sCurFx >= sCurFy ? 4 : 6;
+        for (int pass = 0; pass < blurSteps; pass++) {
             int src = pass % 2, dst = 1 - src;
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, sSmallFbo[dst]);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, sSmallTex[src]);
@@ -581,7 +667,7 @@ public final class WallpaperVideo {
             else GLES20.glUniform2f(dirLoc, 0f, 1f / sSmallH);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         }
-        // Six passes end in sSmallTex[0].
+        // Even pass count always ends in sSmallTex[0].
 
         // 3. The composition at the keyguard texture's size.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, sFullFbo);
@@ -595,8 +681,8 @@ public final class WallpaperVideo {
         GLES20.glUniform1i(loc(sProgCompose, "uVideo"), 1);
         GLES20.glUniformMatrix4fv(loc(sProgCompose, "uSt"), 1, false, sStMatrix, 0);
         GLES20.glUniform2f(loc(sProgCompose, "uFull"), sFullW, sFullH);
-        GLES20.glUniform3f(loc(sProgCompose, "uBand"), top, coverH,
-                Math.min(240f, Math.round(coverH / 4f)));
+        GLES20.glUniform4f(loc(sProgCompose, "uBand"), sCurLeft, sCurTop, sCurW, sCurH);
+        GLES20.glUniform2f(loc(sProgCompose, "uFeather"), sCurFx, sCurFy);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stillTex);
         GLES20.glUniform1i(loc(sProgCompose, "uStill"), 2);
@@ -651,6 +737,8 @@ public final class WallpaperVideo {
         sSmallTex[0] = sSmallTex[1] = sSmallFbo[0] = sSmallFbo[1] = 0;
         sFullW = sFullH = 0;
         sHasFrame = false;
+        sHasLayout = false;
+        sLayoutAnimAt = 0L;
     }
 
     private static void deleteFull() {
@@ -760,11 +848,13 @@ public final class WallpaperVideo {
             + VIDEO
             + "uniform vec2 uSize;\n"   // small target
             + "uniform vec2 uFull;\n"   // full target it stands for
-            + "uniform vec2 uBand;\n"   // top, height of the sharp band, full pixels
+            + "uniform vec4 uBand;\n"   // left, top, width, height of the sharp band, full pixels
             + "vec4 mirrored(vec2 full) {\n"
-            + "  float v = mod((full.y - uBand.x) / uBand.y, 2.0);\n"
+            + "  float u = mod((full.x - uBand.x) / uBand.z, 2.0);\n"
+            + "  if (u > 1.0) u = 2.0 - u;\n"
+            + "  float v = mod((full.y - uBand.y) / uBand.w, 2.0);\n"
             + "  if (v > 1.0) v = 2.0 - v;\n"
-            + "  return video(vec2(clamp(full.x / uFull.x, 0.0, 1.0), clamp(v, 0.0, 1.0)));\n"
+            + "  return video(vec2(clamp(u, 0.0, 1.0), clamp(v, 0.0, 1.0)));\n"
             + "}\n"
             + "void main() {\n"
             + "  vec2 cell = uFull / uSize;\n"
@@ -797,15 +887,19 @@ public final class WallpaperVideo {
             + "uniform float uAlpha;\n"
             + "uniform float uFrost;\n"
             + "uniform vec2 uFull;\n"
-            + "uniform vec3 uBand;\n"   // top, height, feather
+            + "uniform vec4 uBand;\n"      // left, top, width, height
+            + "uniform vec2 uFeather;\n"   // horizontal, vertical feather
             + "void main() {\n"
             + "  vec2 p = gl_FragCoord.xy;\n"
             + "  vec3 c = texture2D(uBack, p / uFull).rgb * (1.0 - 20.0 / 255.0);\n"
-            + "  float y = p.y - uBand.x;\n"
-            + "  if (y >= 0.0 && y <= uBand.y) {\n"
-            + "    float a = uBand.z > 0.0\n"
-            + "        ? clamp(min(y, uBand.y - y) / uBand.z, 0.0, 1.0) : 1.0;\n"
-            + "    c = mix(c, video(vec2(p.x / uFull.x, y / uBand.y)).rgb, a);\n"
+            + "  float x = p.x - uBand.x;\n"
+            + "  float y = p.y - uBand.y;\n"
+            + "  if (x >= 0.0 && x <= uBand.z && y >= 0.0 && y <= uBand.w) {\n"
+            + "    float ax = uFeather.x > 0.0\n"
+            + "        ? clamp(min(x, uBand.z - x) / uFeather.x, 0.0, 1.0) : 1.0;\n"
+            + "    float ay = uFeather.y > 0.0\n"
+            + "        ? clamp(min(y, uBand.w - y) / uFeather.y, 0.0, 1.0) : 1.0;\n"
+            + "    c = mix(c, video(vec2(x / uBand.z, y / uBand.w)).rgb, ax * ay);\n"
             + "  }\n"
             // CoverCompose.frostedOf: saturation 1.3 (ColorMatrix luminance), 0x14 then 0x61.
             + "  if (uFrost > 0.0) {\n"
