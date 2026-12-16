@@ -136,6 +136,8 @@ public final class CoverPush {
             // Nothing behind the clock any more, so nothing to take a colour from. The repaint
             // that hands the OEM's own colours back happens with the rest of cover mode.
             Main.sCoverTint = 0;
+            Main.sLyricTint = 0;
+            Main.sLyricBgLuma = Float.NaN;
             // The shade has nothing to reveal any more - unless it is set to keep the last cover.
             // This branch is the single funnel for leaving cover mode - the tap, the dismissed
             // card, the release path and the cover op all end up here - so it is the only place
@@ -212,6 +214,7 @@ public final class CoverPush {
                     }
                 }
                 AodColour.measureCover(sTintPic, w / (float) sTintPic.getWidth());
+                measureLyricTint(src);
                 if (Main.sCoverMode) AodColour.recolorClock();
                 // The shade builds its background from the square source and keeps nothing.
                 android.os.Trace.beginSection("MC push.shade");
@@ -255,6 +258,7 @@ public final class CoverPush {
             return;
         }
         AodColour.measureCover(full);
+        measureLyricTint(art);
         if (Main.sCoverMode) AodColour.recolorClock();
         if (frostTask != null) {
             // Up before the JPEG: the view is this process's own, and only reads `full`, which
@@ -1293,6 +1297,40 @@ public final class CoverPush {
     /** The composition the tint is read from, at 1/TINT_SCALE of the screen. Worker only. */
     private static Bitmap sTintPic;
     private static final int TINT_SCALE = 4;
+    /** Last album art extracted for lock screen lyrics, cached per artwork. Worker thread only. */
+    private static String sLyricTintKey = "";
+    private static int sCachedLyricTint;
+    private static float sCachedLyricLuma = Float.NaN;
+
+    /**
+     * Extracts the album cover's dominant colour and average luminance for lock screen lyrics,
+     * independent of the clock's top-band sample. Cached per artwork so bias or re-entry pushes
+     * reuse the previous result at zero cost.
+     */
+    private static void measureLyricTint(Bitmap art) {
+        if (art == null || art.isRecycled()) return;
+        try {
+            String key = artPrint(art) + ":" + art.getWidth() + "x" + art.getHeight();
+            if (key.equals(sLyricTintKey) && sCachedLyricTint != 0) {
+                Main.sLyricTint = sCachedLyricTint;
+                Main.sLyricBgLuma = sCachedLyricLuma;
+                LockLyrics.onTintChanged();
+                return;
+            }
+            com.os4.musiccover.lyrics.LyricPalette.Sample sample =
+                    com.os4.musiccover.lyrics.LyricPalette.extract(art);
+            sLyricTintKey = key;
+            sCachedLyricTint = sample.seed;
+            sCachedLyricLuma = sample.luma;
+            Main.sLyricTint = sample.seed;
+            Main.sLyricBgLuma = sample.luma;
+            LockLyrics.onTintChanged();
+            Xp.log(Main.TAG + "lyric tint #" + Integer.toHexString(sample.seed)
+                    + " luma=" + String.format(java.util.Locale.US, "%.2f", sample.luma));
+        } catch (Throwable t) {
+            Xp.w(Main.TAG + "lyric tint failed: " + t);
+        }
+    }
     /**
      * The size of that push, and the track it belonged to, so a WORSE source for the same track
      * can be refused.

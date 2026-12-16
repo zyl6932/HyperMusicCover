@@ -252,6 +252,7 @@ final class LyricView extends View {
     private final TextPaint bgPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int tintSrc = -1;
+    private int tintLumaBucket = -2;
     private LyricPalette.Colors coverPalette;
     private Runnable paletteWork;
     private int paletteRequest;
@@ -2254,16 +2255,21 @@ final class LyricView extends View {
      * white. Refreshed per frame from the tint the clock already samples; cheap when unchanged.
      */
     private void updateTint() {
-        int src = Main.coverTint();
+        int src = Main.lyricTint();
+        float bgLuma = Main.lyricBgLuma();
+        int lumaBucket = LyricPalette.lumaBucket(bgLuma);
         LyricAppearance next = Settings.LYRIC_APPEARANCE.get();
-        if (src == tintSrc && appearance == next) return;
+        if (src == tintSrc && lumaBucket == tintLumaBucket && appearance == next) return;
         tintSrc = src;
+        tintLumaBucket = lumaBucket;
         appearance = next;
         boolean needsCover = next.mainMode == LyricAppearance.COVER
                 || next.bgMode == LyricAppearance.COVER
                 || next.transMode == LyricAppearance.COVER;
-        if (needsCover && (coverPalette == null || coverPalette.seed != src)) requestPalette(src);
-        else if (paletteWork != null) {
+        if (needsCover && (coverPalette == null || coverPalette.seed != src
+                || coverPalette.lumaBucket != lumaBucket)) {
+            requestPalette(src, bgLuma, lumaBucket);
+        } else if (paletteWork != null) {
             paletteRequest++;
             blurHandler().removeCallbacks(paletteWork);
             paletteWork = null;
@@ -2310,15 +2316,16 @@ final class LyricView extends View {
     private float builtMainOpacity = -1f, builtBgOpacity = -1f, builtTransOpacity = -1f;
     private int builtTransDim;
 
-    private void requestPalette(final int seed) {
+    private void requestPalette(final int seed, final float bgLuma, final int lumaBucket) {
         if (paletteWork != null) blurHandler().removeCallbacks(paletteWork);
         final int request = ++paletteRequest;
         paletteWork = () -> {
-            final LyricPalette.Colors result = LyricPalette.colors(seed);
+            final LyricPalette.Colors result = LyricPalette.colors(seed, bgLuma);
             post(() -> {
                 if (request != paletteRequest) return;
                 paletteWork = null;
-                if (seed != Main.coverTint()) return;
+                if (seed != Main.lyricTint()
+                        || lumaBucket != LyricPalette.lumaBucket(Main.lyricBgLuma())) return;
                 coverPalette = result;
                 appearance = null;
                 invalidate();
