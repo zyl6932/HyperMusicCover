@@ -5,6 +5,7 @@ import com.os4.musiccover.clock.ClockCollapse;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverCardStyle;
 import com.os4.musiccover.cover.CoverPush;
+import com.os4.musiccover.cover.HdCover;
 import com.os4.musiccover.cover.MotionCover;
 import com.os4.musiccover.fingerprint.Fingerprint;
 import com.os4.musiccover.wallpaper.KeepDim;
@@ -909,6 +910,21 @@ public final class Settings {
                 if (Settings.MOTION_ON_DATA.on()) Main.main().post(MotionCover::retry);
             })
             .file("motiondata");
+
+    /**
+     * Upgrade low-resolution cover thumbnails using player artwork URIs and online HD sources
+     * (Apple Music / NetEase). On by default.
+     */
+    public static final Bool HD_COVER = new Bool(SettingSpec.HD_COVER)
+            .op("hdcover", "on", Absent.IGNORE).absent(false)
+            .then(c -> {
+                if (Settings.HD_COVER.on()) {
+                    Main.main().post(HdCover::retry);
+                } else if (Main.sCoverMode) {
+                    CoverPush.pushArtAsync(true, false);
+                }
+            })
+            .file("hdcover");
 
     /**
      * Whether the COVER VIDEO ITSELF crossfades into the cover, in the wallpaper window.

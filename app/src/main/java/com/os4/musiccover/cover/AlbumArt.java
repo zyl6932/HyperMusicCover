@@ -1,6 +1,7 @@
 package com.os4.musiccover.cover;
 
 import com.os4.musiccover.Main;
+import com.os4.musiccover.Settings;
 import com.os4.musiccover.Xp;
 import com.os4.musiccover.card.MediaCard;
 import android.content.Context;
@@ -68,6 +69,33 @@ public final class AlbumArt {
                 if (b == null && md.getDescription() != null) {
                     b = md.getDescription().getIconBitmap();
                 }
+                int bLong = b == null ? 0 : Math.max(b.getWidth(), b.getHeight());
+                String uri = artworkUri(md);
+                if (Settings.HD_COVER.on()) {
+                    // Prefer an already-cached HD cover (from disk/online) if it is sharper.
+                    Bitmap hd = HdCover.peek(c.getPackageName(), md);
+                    if (hd != null && Math.max(hd.getWidth(), hd.getHeight()) > bLong) {
+                        if (sessionBits != null) sessionBits[0] = 1;
+                        Xp.log(Main.TAG + "album art (HD cache) for " + c.getPackageName()
+                                + " " + hd.getWidth() + "x" + hd.getHeight() + " \""
+                                + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
+                        return hd;
+                    }
+                    // Even when the session gave a small bitmap (e.g. 512x512), upgrade via its
+                    // artwork URI if it yields a sharper copy; return `b` now for zero latency.
+                    if (b != null && uri != null && bLong < ArtUri.hdThreshold()) {
+                        Bitmap got = ArtUri.peek(uri);
+                        if (got != null && Math.max(got.getWidth(), got.getHeight()) > bLong) {
+                            if (sessionBits != null) sessionBits[0] = 1;
+                            Xp.log(Main.TAG + "album art upgraded from " + c.getPackageName()
+                                    + "'s URI " + got.getWidth() + "x" + got.getHeight()
+                                    + " (session was " + b.getWidth() + "x" + b.getHeight() + ") \""
+                                    + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
+                            return got;
+                        }
+                        ArtUri.warm(uri, true);
+                    }
+                }
                 if (b != null) {
                     if (sessionBits != null) sessionBits[0] = 1;
                     Xp.log(Main.TAG + "album art from " + c.getPackageName()
@@ -75,7 +103,6 @@ public final class AlbumArt {
                             + md.getString(MediaMetadata.METADATA_KEY_TITLE) + "\"");
                     return b;
                 }
-                String uri = artworkUri(md);
                 if (sessionBits != null && uri != null) {
                     Bitmap got = ArtUri.peek(uri);
                     if (got != null) {

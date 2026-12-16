@@ -115,6 +115,8 @@ public final class SettingSpec {
     /** Apple Music's motion artwork in place of the still cover, and fetching it on data. */
     public static final SettingSpec MOTION = bool("motion", false);
     public static final SettingSpec MOTION_ON_DATA = bool("motiondata", false);
+    /** High-resolution static cover enhancement via player URI / Apple Music / NetEase. */
+    public static final SettingSpec HD_COVER = bool("hdcover", true);
 
     // ---------------------------------------------------------------- the fingerprint
 

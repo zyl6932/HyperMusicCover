@@ -1,5 +1,6 @@
 package com.os4.musiccover.cover;
 import com.os4.musiccover.Http;
+import com.os4.musiccover.Main;
 import com.os4.musiccover.Xp;
 import com.os4.musiccover.Gen;
 
@@ -9,6 +10,8 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Process;
 import android.os.SystemClock;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The picture behind a session's artwork URI - the art a player publishes instead of, or before,
@@ -42,11 +45,33 @@ public final class ArtUri {
     private static final String TAG = "[MCArt] ";
 
     /**
-     * The widest side a cover is ever needed at. The compose scales to the screen (1220 here) and
-     * NetEase serves 1200 when asked, so this bounds a hostile or unusual original without ever
-     * touching what a player actually hands over.
+     * The widest side a cover is ever needed at. Dynamically adapts to the display's long edge
+     * (bounded between 1400 and 3000) so tablets get native-resolution artwork without wasting
+     * memory on gigantic originals.
      */
-    private static final int MAX = 1400;
+    private static final int MIN_MAX = 1400;
+    private static final int ABS_MAX = 3000;
+
+    static int maxSide() {
+        int screen = Math.max(Main.sScreenW, Main.sScreenH);
+        if (screen <= MIN_MAX) return MIN_MAX;
+        return Math.min(ABS_MAX, screen);
+    }
+
+    /** Minimum acceptable long-edge pixels before we try to upgrade a low-res artwork. */
+    static int hdThreshold() {
+        int screen = Math.max(Main.sScreenW, Main.sScreenH);
+        if (screen <= 0) return 1000;
+        return Math.min(1800, Math.max(1000, (screen * 3) / 4));
+    }
+
+    /** Matches Apple Music / iTunes CDN thumbnail size segments like /600x600bb.jpg. */
+    private static final Pattern MZ_SIZE =
+            Pattern.compile("/(\\d{2,4})x(\\d{2,4})([^/.]*)\\.(jpg|jpeg|png|webp)(?=($|\\?))",
+                    Pattern.CASE_INSENSITIVE);
+    /** Matches NetEase CDN ?param=300y300 query parameter. */
+    private static final Pattern NCM_PARAM =
+            Pattern.compile("([?&])param=\\d+y\\d+", Pattern.CASE_INSENSITIVE);
 
     /**
      * How long the card thumbnail stays out of the way while a URI is being read.
@@ -96,7 +121,27 @@ public final class ArtUri {
     static String readable(String uri) {
         String u = httpsOnly(uri);
         if (u == null) return null;
-        if (u.contains("music.126.net") && u.indexOf('?') < 0) u += "?param=" + MAX + "y" + MAX;
+        int max = maxSide();
+        if (u.contains("music.126.net")) {
+            Matcher m = NCM_PARAM.matcher(u);
+            if (m.find()) {
+                u = m.replaceFirst("$1param=" + max + "y" + max);
+            } else if (u.indexOf('?') < 0) {
+                u += "?param=" + max + "y" + max;
+            }
+        } else if (u.contains("mzstatic.com")) {
+            Matcher m = MZ_SIZE.matcher(u);
+            if (m.find()) {
+                int cur = 0;
+                try {
+                    cur = Math.max(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)));
+                } catch (NumberFormatException ignored) {
+                }
+                if (cur > 0 && cur < max) {
+                    u = m.replaceFirst("/" + max + "x" + max + "$3.$4");
+                }
+            }
+        }
         return u;
     }
 
@@ -133,23 +178,27 @@ public final class ArtUri {
         return b;
     }
 
-    /** Decodes no larger than MAX on the long side: the full 1.6MB original is 16MB of pixels. */
-    private static Bitmap decode(Http.Raw reply) {
+    /** Decodes no larger than maxSide() on the long side. */
+    static Bitmap decode(Http.Raw reply) {
         if (reply == null || reply.body == null || reply.body.length == 0) return null;
-        byte[] jpg = reply.body;
+        return decodeBytes(reply.body, maxSide());
+    }
+
+    static Bitmap decodeBytes(byte[] data, int max) {
+        if (data == null || data.length == 0) return null;
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(jpg, 0, jpg.length, bounds);
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
             int scale = 1;
-            while (Math.max(bounds.outWidth, bounds.outHeight) / (scale * 2) >= MAX) scale *= 2;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / (scale * 2) >= max) scale *= 2;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inSampleSize = scale;
             o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            return BitmapFactory.decodeByteArray(jpg, 0, jpg.length, o);
+            return BitmapFactory.decodeByteArray(data, 0, data.length, o);
         } catch (Throwable t) {
-            Xp.log(TAG + "could not decode " + jpg.length + " bytes: " + t);
+            Xp.log(TAG + "could not decode " + data.length + " bytes: " + t);
             return null;
         }
     }
@@ -182,6 +231,10 @@ public final class ArtUri {
      * nothing at all for a URL that has arrived, is being read, or has already failed.
      */
     static void warm(final String uri) {
+        warm(uri, false);
+    }
+
+    static void warm(final String uri, final boolean pushWhenReady) {
         final String url = readable(uri);
         if (url == null) return;
         if (peek(uri) != null) return;
@@ -205,6 +258,11 @@ public final class ArtUri {
                         DEAD.add(url);
                         trim(DEAD);
                     }
+                }
+                if (b != null && pushWhenReady) {
+                    Main.main().post(() -> {
+                        if (Main.sCoverMode) CoverPush.pushArtAsync(true, false);
+                    });
                 }
             }
         });

@@ -46,7 +46,7 @@ public final class MotionCover {
     private static final String TAG = "[MCMotion] ";
 
     private static final String DIR = "motion";
-    private static final String INDEX = "index.txt";
+    private static final String INDEX = "index_v2.txt";
     // 300MB held about 30 albums at 5-15MB each, and an album played that morning had been
     // pushed out by evening (2026-10-14, 1989 evicted with 34 files on disk).
     private static final long CACHE_BYTES = 1024L * 1024 * 1024;
@@ -311,7 +311,9 @@ public final class MotionCover {
     private static synchronized String cachedFile(Context ctx, String key) {
         String[] e = entry(ctx, key);
         if (e == null || !e[1].startsWith("v:")) return null;
-        File f = new File(dir(ctx), e[1].substring(2));
+        String name = e[1].substring(2);
+        if (!name.endsWith("_hq.mp4")) return null;
+        File f = new File(dir(ctx), name);
         return f.isFile() ? f.getPath() : null;
     }
 
@@ -365,10 +367,13 @@ public final class MotionCover {
         if (e != null) {
             long at = parse(e[2]);
             if (e[1].startsWith("v:")) {
-                File f = new File(dir(ctx), e[1].substring(2));
-                if (f.isFile()) {
-                    sLast = "cached " + f.getName() + " for " + key;
-                    return f;
+                String cachedName = e[1].substring(2);
+                if (cachedName.endsWith("_hq.mp4")) {
+                    File f = new File(dir(ctx), cachedName);
+                    if (f.isFile()) {
+                        sLast = "cached " + f.getName() + " for " + key;
+                        return f;
+                    }
                 }
             } else if ("none".equals(e[1]) && now - at < NONE_TTL_MS) {
                 sLast = "no motion artwork (asked " + ((now - at) / 3600000) + "h ago) " + key;
@@ -393,7 +398,7 @@ public final class MotionCover {
                 Xp.log(TAG + sLast);
                 return null;
             }
-            String name = found.albumId + ".mp4";
+            String name = found.albumId + "_hq.mp4";
             File f = new File(dir(ctx), name);
             if (!f.isFile()) {
                 if (!MotionArt.download(found.master, f)) {
@@ -401,6 +406,9 @@ public final class MotionCover {
                     sLast = "motion artwork not usable for " + key;
                     return null;
                 }
+                // Remove legacy low-bitrate cache for this album if present.
+                File legacy = new File(dir(ctx), found.albumId + ".mp4");
+                if (legacy.isFile()) legacy.delete();
                 trim(ctx);
             }
             put(ctx, key, "v:" + name);

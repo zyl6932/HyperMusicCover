@@ -97,6 +97,7 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
                             + Integer.toHexString(Main.sCoverTintOverride));
                 }
                 AodColour.recolorClock();
+                LockLyrics.onTintChanged();
             } else if (!appSetting(c, i, op) && !appQuery(c, i, op)
                     && !peerMessage(c, i, op) && !debugOp(c, i, op)) {
                 Xp.log(Main.TAG + "unknown op " + op);

@@ -270,6 +270,16 @@ private fun CoverGroup(
         // No summary, like every row on this page.
         // 保留壁纸 has no artwork to move. Hidden rather than greyed, like the bias below.
         if (module.coverStyle != 2) SwitchPreference(
+            title = stringResource(R.string.cover_hd),
+            summary = stringResource(R.string.cover_hd_summary),
+            checked = module.hdCover,
+            enabled = enabled,
+            onCheckedChange = {
+                onChange(module.copy(hdCover = it))
+                ModuleBridge.setHdCover(context, it)
+            },
+        )
+        if (module.coverStyle != 2) SwitchPreference(
             title = stringResource(R.string.cover_motion),
             checked = module.motionCover,
             enabled = enabled,

@@ -9,6 +9,7 @@ import com.os4.musiccover.clock.ClockViews;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverMorphLayer;
 import com.os4.musiccover.cover.CoverPush;
+import com.os4.musiccover.cover.HdCover;
 import com.os4.musiccover.cover.MotionCover;
 import com.os4.musiccover.fingerprint.Fingerprint;
 import com.os4.musiccover.fingerprint.FingerprintQuick;
@@ -176,6 +177,7 @@ public final class SystemUiRetire {
         CoverCardLayer.retire();
         CoverPush.releaseCoverGuard();
         MotionCover.retire();
+        HdCover.retire();
         Main.detachCover();
     }
 
