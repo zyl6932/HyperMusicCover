@@ -431,6 +431,30 @@ internal object NumState {
         if (changed) trace(if (hide) "count hidden" else "count shown")
     }
 
+    private val countLoc = IntArray(2)
+
+    /** Top edge on screen of a visible folded notification count line, or NaN if hidden. */
+    fun visibleCountTop(): Float {
+        if (inNumber != true) return Float.NaN
+        val v = countRef?.get()?.takeIf { it.isAttachedToWindow && it.isShown && it.height > 0 }
+            ?: return Float.NaN
+        if (v.alpha <= 0.05f || v.transitionAlpha <= 0.05f) return Float.NaN
+        val g = v as? ViewGroup
+        if (g != null && g.childCount > 0) {
+            var anyShown = false
+            for (k in 0 until g.childCount) {
+                val c = g.getChildAt(k)
+                if (c.visibility == View.VISIBLE && c.alpha > 0.05f && c.transitionAlpha > 0.05f) {
+                    anyShown = true
+                    break
+                }
+            }
+            if (!anyShown) return Float.NaN
+        }
+        v.getLocationOnScreen(countLoc)
+        return countLoc[1].toFloat().takeIf { it > 0f } ?: Float.NaN
+    }
+
     private fun countView(): View? {
         countRef?.get()?.takeIf { it.isAttachedToWindow }?.let { return it }
         val root = MiniPlayerRuntime.stackForProbe()?.rootView ?: return null

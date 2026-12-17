@@ -368,6 +368,10 @@ final class LyricView extends View {
             popA = new Spring(1f), popB = new Spring();
     private float popToX, popToY, popBlur;
     private float bandTop, bandBottom;
+    /** Target band bottom for smooth adaptive resizing when coexisting with the lock screen island. */
+    private float bandBottomTarget = Float.NaN;
+    /** Time constant for adaptive band bottom easing, in seconds. */
+    private static final float TAU_BAND_BOTTOM = 0.07f;
     private final float[] bandBounds = new float[2];
     private boolean bandOk;
     private float anchorFix;
@@ -615,7 +619,7 @@ final class LyricView extends View {
         }
         // Leaving, the band is frozen where it was: following the clock as it grows would drag
         // the fading lines up through it.
-        if (LockLyrics.wantsShown() && updateBand()) {
+        if (LockLyrics.wantsShown() && updateBand(dt, still || gone)) {
             changed = true;
             why |= 2;
         }
@@ -1397,6 +1401,8 @@ final class LyricView extends View {
         if (bouncerP != Main.bouncerLevel()) return true;
         ClockCollapse.Phase p = ClockCollapse.phase();
         if (p == ClockCollapse.Phase.ENTER || p == ClockCollapse.Phase.EXIT) return true;
+        if (LockLyrics.wantsShown() && bandOk && !Float.isNaN(bandBottomTarget)
+                && Math.abs(bandBottomTarget - bandBottom) >= 0.5f) return true;
         if (lines.isEmpty() || focus < 0 || show == 0f) return false;
         if (transition.moving) return true;
         int n = lines.size();
@@ -1884,8 +1890,8 @@ final class LyricView extends View {
         return sLayoutHandler;
     }
 
-    /** Where the band between the clock and the card is, in this view's coordinates. */
-    private boolean updateBand() {
+    /** Where the band between the clock and the card (or island) is, in this view's coordinates. */
+    private boolean updateBand(float dt, boolean snap) {
         // Two getLocationOnScreen walks a frame are not free, and this runs from the keyguard's
         // pre-draw: nothing to show, nothing to measure.
         if (lines.isEmpty() && show == 0f) return false;
@@ -1904,12 +1910,24 @@ final class LyricView extends View {
                 ok = bottom - top >= MIN_BAND_ROWS * textPx - 0.01f;
             }
         }
+        boolean adaptive = ok && Main.coverInIsland();
+        float nextBottom = bottom;
+        if (adaptive) {
+            bandBottomTarget = bottom;
+            if (bandOk && !snap && dt > 0f && Math.abs(bottom - bandBottom) >= 0.5f) {
+                nextBottom = approach(bandBottom, bottom, dt, TAU_BAND_BOTTOM);
+                if (Math.abs(nextBottom - bottom) < 0.5f) nextBottom = bottom;
+                nextBottom = Math.max(top + MIN_BAND_ROWS * textPx, nextBottom);
+            }
+        } else {
+            bandBottomTarget = Float.NaN;
+        }
         boolean changed = ok != bandOk
-                || Math.abs(top - bandTop) >= 0.5f || Math.abs(bottom - bandBottom) >= 0.5f;
+                || Math.abs(top - bandTop) >= 0.5f || Math.abs(nextBottom - bandBottom) >= 0.5f;
         bandOk = ok;
         if (ok) {
             bandTop = top;
-            bandBottom = bottom;
+            bandBottom = nextBottom;
         }
         return changed;
     }

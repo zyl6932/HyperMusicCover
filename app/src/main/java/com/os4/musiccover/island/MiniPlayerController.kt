@@ -1062,8 +1062,15 @@ internal class MiniPlayerController(
     // ---- the row coming up out of nothing, and going back into it
 
     internal val appearMotion: AppearMotion = AppearMotion(this, this, this, this, this) { probe }
+    /** Whether cover mode and lyrics coexist with the lock screen island without taking over the card. */
+    private fun coverInIsland(): Boolean =
+        config.getBoolean(MiniPlayerConfig.ENABLED) && config.optBoolean(MiniPlayerConfig.COVER_IN_ISLAND)
+
+    /** Whether cover mode forces the music island to expand into the native media card. */
+    private fun coverOwnsCard(): Boolean = !coverInIsland()
+
     /** The clock going into the cover or out of it: the row is put away or brought back by that, not by its islands. */
-    private fun coverMoving(): Boolean = Main.coverSceneActive() && ClockCollapse.phase().let {
+    private fun coverMoving(): Boolean = Main.coverSceneActive() && coverOwnsCard() && ClockCollapse.phase().let {
         // The cover's clock only: 高德's map moves the same clock and puts nothing away.
         it == ClockCollapse.Phase.ENTER || it == ClockCollapse.Phase.EXIT
     }
@@ -1116,7 +1123,8 @@ internal class MiniPlayerController(
      * in a frame (2026-09-29, `op mini`: CUT sel=music cover=true after each).
      */
     private fun musicCarded(music: MediaController?): Boolean =
-        music != null && (MiniPlayerRuntime.nativeRequested(music.sessionToken) || Main.coverModeOn())
+        music != null && (MiniPlayerRuntime.nativeRequested(music.sessionToken) ||
+            coverOwnsCard() && Main.coverModeOn())
 
 
 
@@ -1482,7 +1490,7 @@ internal class MiniPlayerController(
      * goes out and comes back as a flight, as a notification does, and they keep the row.
      * Alone it has the media card's own morph, the pill and the card one or the other.
      */
-    private fun musicFlies(): Boolean = !Main.coverSceneActive() && othersBesideMusic()
+    private fun musicFlies(): Boolean = !(Main.coverSceneActive() && coverOwnsCard()) && othersBesideMusic()
 
     /** There are islands other than the music's, in the row or out as their rows. */
     private fun othersBesideMusic(): Boolean {
@@ -1586,7 +1594,7 @@ internal class MiniPlayerController(
         sessionUsable = controller?.let(sessionSource::isUsable) == true,
         musicInRow = MUSIC_ISLAND in islandKeys,
         nativeRequested = MiniPlayerRuntime.nativeRequested(controller?.sessionToken),
-        coverActive = includeCover && Main.coverModeOn(),
+        coverActive = includeCover && coverOwnsCard() && Main.coverModeOn(),
     )
 
     /** The music is out as the media card, the row holding the others. */
@@ -1836,7 +1844,7 @@ internal class MiniPlayerController(
     override val morphListener = object : MiniCardMorph.Listener {
         /** A scene exit hands the pill back only once the cover has let go of the lock screen. */
         override fun canSettle(morph: MiniCardMorph, toNative: Boolean) =
-            toNative || !morphScene || !Main.coverSceneActive()
+            toNative || !morphScene || !Main.coverSceneActive() || !coverOwnsCard()
 
         override fun artBridged() = artBridged
 
@@ -2167,7 +2175,7 @@ internal class MiniPlayerController(
         if (spreadMotion.spread != null) return false
         val current = controller ?: return false
         if (!sessionSource.isUsable(current)) return false
-        return Main.coverModeOn() || wantsNativeArtworkGesture()
+        return (coverOwnsCard() && Main.coverModeOn()) || wantsNativeArtworkGesture()
     }
 
     fun sessionToken(): Any? = controller?.sessionToken
@@ -2302,6 +2310,7 @@ internal class MiniPlayerController(
             config = JSONObject(MiniPlayerConfig.fromPreferences(prefs))
             if (wasStacked != stackedStyle()) shortcutDiscs.squeeze.reset()
             configuredHeightDp = MiniPlayerConfig.visibleHeightDp(config.toString())
+            lastRowTopHostY = Float.NaN
         }
         val config = this.config
         forceHeaderRefresh = true
@@ -2357,7 +2366,7 @@ internal class MiniPlayerController(
         // the two it keeps its place until it lands.
         // The cover is the music's card as much as the media card is.
         val carded = music != null &&
-            (MiniPlayerRuntime.nativeRequested(music.sessionToken) || Main.coverModeOn())
+            (MiniPlayerRuntime.nativeRequested(music.sessionToken) || coverOwnsCard() && Main.coverModeOn())
         val others = notes.isNotEmpty() || returning.isNotEmpty() || cardExchange.exchange != null ||
             flightState.noteMorphKey.let { it != null && it != MUSIC_ISLAND }
         val musicInRow = music != null && (!carded || !others || musicMoving)
@@ -2573,7 +2582,7 @@ internal class MiniPlayerController(
                 nativeRequested = nativeRequested && musicSettled,
                 keyguardOwned = keyguardOwned,
                 sceneVisible = sceneVisible,
-                nativeSceneOverride = keyguardOwned && Main.coverSceneActive(),
+                nativeSceneOverride = keyguardOwned && coverOwnsCard() && Main.coverSceneActive(),
                 transitionActive = transition,
                 controlCenterOpen = controlCenterOpen,
                 miniShowsMusic = pillShowsMusic,
@@ -2585,7 +2594,7 @@ internal class MiniPlayerController(
         // card came up over them and went again as the switch ended (2026-09-25).
         val presentation = presentationWith(cardMoving || cardExchange.exchange != null)
         val suppressCard = presentationWith(cardMoving).suppressNative
-        if (sceneLandedAt != 0L && (Main.coverSceneActive() ||
+        if (sceneLandedAt != 0L && (coverOwnsCard() && Main.coverSceneActive() ||
                 android.os.SystemClock.uptimeMillis() - sceneLandedAt > SCENE_WAIT_MS)) sceneLandedAt = 0L
         val shown = presentation.showMini && sceneLandedAt == 0L
         // The stack leaves the notifications out only while the row is there to show them.
@@ -2666,7 +2675,7 @@ internal class MiniPlayerController(
                 // music and has just gone up into its card - that has already gone, as its morph.
                 val rowGone = target == View.GONE && !pillShowsMusic &&
                     islandKeys.none { it != MUSIC_ISLAND } &&
-                    (islandKeys.isEmpty() || nativeRequested || Main.coverModeOn()) && enabled &&
+                    (islandKeys.isEmpty() || nativeRequested || coverOwnsCard() && Main.coverModeOn()) && enabled &&
                     Main.keyguardLocked() && !coverMoving() && !MiniPlayerScene.blocksMiniPlayer &&
                     !controlCenterOpen && !frameTaken()
                 // Only a pill on screen goes back where it can be seen. The power key takes the
@@ -2719,7 +2728,7 @@ internal class MiniPlayerController(
         }
         updateNativeSuppression(suppressCard && musicSettled)
         if (morph == null && keyguardOwned &&
-            (nativeRequested || Main.coverSceneActive())) ensureNativeHeaderVisible()
+            (nativeRequested || coverOwnsCard() && Main.coverSceneActive())) ensureNativeHeaderVisible()
         val log = "nativeRequested=$nativeRequested " +
             "showMini=${presentation.showMini} suppressNative=${presentation.suppressNative} " +
             "keyguardOwned=$keyguardOwned sceneVisible=$sceneVisible center=$controlCenterOpen " +
@@ -2779,8 +2788,61 @@ internal class MiniPlayerController(
         }
     }
 
+    /** Cached rest top of the island row in host coordinates (updated in position()), NaN until measured. */
+    private var lastRowTopHostY = Float.NaN
+    private val rowTopLoc = IntArray(2)
+
+    /**
+     * Top edge of the lock screen island row on screen, in pixels, or null if not laid out yet.
+     * Uses the row's rest geometry (including any FOD lift) cached by position() so per-frame
+     * reads avoid re-parsing config JSON and brief pill nudges do not jitter the band above it.
+     */
+    fun islandRowTopOnScreen(): Float? {
+        if (!config.getBoolean(MiniPlayerConfig.ENABLED) || !host.isAttachedToWindow) return null
+        var rowTop = lastRowTopHostY
+        if (rowTop.isNaN()) {
+            val rest = pillRest(smallKey != null) ?: return null
+            rowTop = rest.centerY - rest.height / 2f
+            lastRowTopHostY = rowTop
+        }
+        host.getLocationOnScreen(rowTopLoc)
+        val top = rowTopLoc[1] + rowTop
+        return if (top.isFinite() && top > 0f) top else null
+    }
+
+    /**
+     * Lowest screen Y that lyrics or a square cover card may reach when coexisting with the lock
+     * screen island: the highest top edge among the island row, any visible card or notification
+     * row in the stack, any visible folded notification count line, and any card currently
+     * morphing between the island and the stack.
+     */
+    fun adaptiveFloorOnScreen(): Float? {
+        if (!coverInIsland()) return null
+        var floor = islandRowTopOnScreen() ?: return null
+        val stackTop = stackHost.stackDrawnTop()
+        if (stackTop.isFinite() && stackTop < Float.MAX_VALUE / 2f && stackTop > 0f && stackTop < floor) {
+            floor = stackTop
+        }
+        val countTop = NumState.visibleCountTop()
+        if (countTop.isFinite() && countTop > 0f && countTop < floor) {
+            floor = countTop
+        }
+        morph?.containerBox()?.let { box ->
+            if (box.y.isFinite() && box.y > 0f && box.y < floor) floor = box.y
+        }
+        cardExchange.exchange?.movers?.values?.forEach { m ->
+            m.morph?.containerBox()?.let { box ->
+                if (box.y.isFinite() && box.y > 0f && box.y < floor) floor = box.y
+            }
+        }
+        return floor
+    }
+
     /** The row laid out again on the next frame, for `op fod`. */
-    fun relayout() = schedulePosition()
+    fun relayout() {
+        lastRowTopHostY = Float.NaN
+        schedulePosition()
+    }
 
     override fun schedulePosition() {
         if (positionPosted) return
@@ -3010,6 +3072,7 @@ internal class MiniPlayerController(
         if (view.visibility != View.VISIBLE || spreadMotion.spread != null) return
         val small = smallKey != null
         val rest = pillRest(small) ?: return
+        lastRowTopHostY = rest.centerY - rest.height / 2f
         val pillWidth = rest.width
         val height = rest.height
         val centerY = rest.centerY
