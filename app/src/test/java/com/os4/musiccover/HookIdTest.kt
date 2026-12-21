@@ -20,7 +20,7 @@ import org.junit.Test
  */
 class HookIdTest {
 
-    private val idShape = Regex("^(sysui|wall|aod|sub|plugin|apple|amap|assist)[.][a-z0-9_.]+$")
+    private val idShape = Regex("^(sysui|wall|aod|sub|plugin|apple|ncm|amap|assist)[.][a-z0-9_.]+$")
     private val literal = Regex("\"([^\"]*)\"")
 
     private fun sources(): List<File> =

@@ -1519,6 +1519,87 @@ public final class CoverPush {
                 && !Main.sVideoWallpaper && !Main.keepsWallpaper() && MediaCard.sCardPresent;
     }
 
+    /** Warms or applies an artwork upgrade as soon as MediaSession metadata carries one. */
+    public static void onMetadata(android.media.MediaMetadata md) {
+        if (md == null || !Settings.COVER_FEATURE.on() || Main.keepsWallpaper()) return;
+        if (!Main.sCoverMode && !(precomposeWanted() && Main.keyguardShowing())) return;
+        final String uri = AlbumArt.upgradeUri(md);
+        if (uri == null || ArtUri.readable(uri) == null) return;
+        Bitmap cached = ArtUri.peek(uri);
+        if (cached != null) {
+            int artLong = Math.max(cached.getWidth(), cached.getHeight());
+            if (Main.sCoverMode && sArtLong >= artLong
+                    && Main.sameTrack(sArtKey, Main.sTrackKey)) {
+                return;
+            }
+            onArtUriReady(uri, cached);
+            return;
+        }
+        ArtUri.warm(uri, art -> onArtUriReady(uri, art));
+    }
+
+    /** Upgrades the active cover or precomposed file once a larger artwork URI finishes loading. */
+    static void onArtUriReady(final String uri, final Bitmap highRes) {
+        if (uri == null || highRes == null || highRes.isRecycled()
+                || !Settings.COVER_FEATURE.on() || Main.keepsWallpaper()) {
+            return;
+        }
+        final Context ctx = Main.sAppCtx;
+        if (ctx == null) return;
+        Main.worker().post(() -> {
+            try {
+                int gen = Main.sPushGen;
+                if (!Settings.COVER_FEATURE.on() || Main.keepsWallpaper()
+                        || highRes.isRecycled()) {
+                    return;
+                }
+                android.media.session.MediaController c = MediaCard.controllerFromCard(ctx);
+                if (c == null || c.getMetadata() == null) c = Main.pickController(ctx);
+                if (c == null) return;
+                android.media.MediaMetadata md = c.getMetadata();
+                if (md == null || !uri.equals(AlbumArt.upgradeUri(md))) return;
+
+                int artLong = Math.max(highRes.getWidth(), highRes.getHeight());
+                Bitmap cur = AlbumArt.sessionBitmap(md);
+                if (Main.sCoverMode) {
+                    String title = md.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+                    String artist = md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+                    String sessionKey = c.getPackageName() + "|"
+                            + (title == null ? "" : title) + "|"
+                            + (artist == null ? "" : artist);
+                    boolean sameOnScreen = Main.sameTrack(sArtKey, Main.sTrackKey)
+                            || (cur != null && sArtPrint != 0 && artPrint(cur) == sArtPrint);
+                    if (sArtLong <= 0 || !sameOnScreen
+                            || !Main.sameTrack(sessionKey, Main.sTrackKey)
+                            || artLong <= sArtLong) {
+                        return;
+                    }
+                    int print = artPrint(highRes);
+                    if (gen != Main.sPushGen || !Main.sCoverMode || Main.keepsWallpaper()) {
+                        return;
+                    }
+                    int prevW = sArtW, prevH = sArtH;
+                    sArtPrint = print;
+                    sArtW = highRes.getWidth();
+                    sArtH = highRes.getHeight();
+                    sArtLong = artLong;
+                    sArtKey = Main.sTrackKey;
+                    Main.sCtArt = android.os.SystemClock.uptimeMillis();
+                    Xp.log(Main.TAG + "upgrading cover " + prevW + "x" + prevH
+                            + " -> " + sArtW + "x" + sArtH);
+                    pushArtToWallpaper(ctx, true, highRes);
+                } else if (precomposeWanted() && Main.keyguardShowing()) {
+                    if (cur == null || AlbumArt.isLarger(highRes.getWidth(),
+                            highRes.getHeight(), cur.getWidth(), cur.getHeight())) {
+                        precomposeAsync(0L);
+                    }
+                }
+            } catch (Throwable t) {
+                Xp.w(Main.TAG + "art upgrade failed: " + t);
+            }
+        });
+    }
+
     public static void pushArtAsync(final boolean on, final boolean fresh) {
         final Context ctx = Main.sAppCtx;
         if (ctx == null) return;
@@ -1547,6 +1628,11 @@ public final class CoverPush {
                         Xp.log(Main.TAG + "pushart off superseded, the cover stays");
                         return;
                     }
+                    sArtPrint = 0;
+                    sArtW = 0;
+                    sArtH = 0;
+                    sArtLong = 0;
+                    sArtKey = "";
                     ImmersiveHost.coverOffSent();
                     pushArtToWallpaper(ctx, false, null);
                 }
@@ -1610,7 +1696,8 @@ public final class CoverPush {
                 } finally {
                     android.os.Trace.endSection();
                 }
-                boolean stale = fresh && art != null && sArtPrint != 0 && print == sArtPrint;
+                boolean stale = fresh && art != null && sArtPrint != 0 && print == sArtPrint
+                        && Math.max(art.getWidth(), art.getHeight()) <= sArtLong;
                 // The same track, and the copy being offered is smaller than the one already on
                 // the wallpaper. Only on a fresh push: a non-fresh one is an explicit "hand it
                 // over again" - after the wallpaper process restarted it may have nothing at all
@@ -1643,6 +1730,7 @@ public final class CoverPush {
                 }
                 if (stale) {
                     // The next track off the same album really does have the same cover.
+                    sArtKey = Main.sTrackKey;
                     Xp.log(Main.TAG + "same artwork as the last track, wallpaper left alone");
                     return;
                 }
