@@ -203,11 +203,15 @@ internal object AmapImmerse {
         class Probe : ProbeGuard.Receiver() {
             override fun onReceive(c: Context, i: Intent) {
                 if (!ProbeGuard.admit(this, i)) return
-                // The 「高德公交地铁」 switch, from SystemUI: on its own, or riding on its ask.
+                // The transit switches, from SystemUI: on their own, or riding on its ask.
+                val hasTransitCfg = i.hasExtra("transiton") || i.hasExtra("transitwaitcd")
+                if (i.hasExtra("transitwaitcd")) {
+                    AmapTransitShare.setWaitCountdown(i.getBooleanExtra("transitwaitcd", true))
+                }
                 if (i.hasExtra("transiton")) {
                     AmapTransitShare.setEnabled(i.getBooleanExtra("transiton", true))
-                    if (!i.getBooleanExtra("ask", false)) return
                 }
+                if (hasTransitCfg && !i.getBooleanExtra("ask", false)) return
                 i.getStringExtra("transit")?.let {
                     // A payload rides in base64: its JSON holds Chinese and colons, which `am
                     // broadcast` reads as a URI and cuts apart on the way.

@@ -1130,6 +1130,11 @@ public final class Settings {
             .op("transitcfg", "on", Absent.IGNORE).absent(true)
             .file("transit");
 
+    /** Waiting capsule countdown vs split direction toggle. */
+    public static final Bool TRANSIT_WAIT_CD = new Bool(SettingSpec.TRANSIT_WAIT_CD)
+            .op("transitwaitcd", "on", Absent.IGNORE).absent(true)
+            .file("transitwaitcd");
+
     /**
      * 取餐码: a 微信 order page's pickup code on the island. On unless turned off.
      */

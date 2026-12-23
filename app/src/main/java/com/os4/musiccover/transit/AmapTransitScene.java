@@ -134,6 +134,11 @@ public final class AmapTransitScene implements ImmersiveScene {
             setOn(c, on);
             return true;
         });
+        Settings.TRANSIT_WAIT_CD.apply((c, on) -> {
+            Settings.TRANSIT_WAIT_CD.set(on);
+            tellAmap(c);
+            return true;
+        });
     }
 
     /** The switch moved ({@code op transitcfg --ez on}): 高德 told, and a page up taken down. */
@@ -148,7 +153,8 @@ public final class AmapTransitScene implements ImmersiveScene {
     public void tellAmap(Context ctx) {
         try {
             ProbeGuard.send(ctx, new Intent(AmapNavScene.AMAP_PROBE).setPackage(PKG)
-                    .putExtra("transiton", Settings.TRANSIT.on()));
+                    .putExtra("transiton", Settings.TRANSIT.on())
+                    .putExtra("transitwaitcd", Settings.TRANSIT_WAIT_CD.on()));
         } catch (Throwable t) {
             Xp.log(TAG + "switch not told: " + t);
         }

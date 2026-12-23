@@ -183,6 +183,8 @@ public final class SettingSpec {
 
     /** 「高德公交地铁」. */
     public static final SettingSpec TRANSIT = bool("transit", true);
+    /** Show countdown vs direction split in waiting capsule. */
+    public static final SettingSpec TRANSIT_WAIT_CD = bool("transitwaitcd", true);
     /** 取餐码, and drawing its island with the pickup card rather than the focus template. */
     public static final SettingSpec PICKUP = bool("pickup", true);
     /**
