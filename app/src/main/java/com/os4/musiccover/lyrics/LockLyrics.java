@@ -112,6 +112,12 @@ public final class LockLyrics {
         Settings.LYRIC_HDR.then(REFRESH);
         Settings.LYRIC_TRANS.then(REFRESH);
         Settings.LYRIC_ROMA.then(REFRESH);
+        // Switching the placeholder on gives the song on screen the chance of one: with the
+        // catalogue answers it already has, only a fresh lookup can produce the player's line.
+        Settings.LYRIC_SHOW_PLACEHOLDER.apply((c, v) -> {
+            onProviderLyrics();
+            return true;
+        });
     }
 
     /**
@@ -395,6 +401,15 @@ public final class LockLyrics {
     public static boolean hasLyrics() {
         return sDemo || !sLines.isEmpty() || CACHE.containsKey(sKey)
                 || (sLoading && sHadLyrics);
+    }
+
+    /**
+     * Whether the only lyrics on hand are the player's "no lyrics" notice. Such a track has no
+     * page of its own to switch to unless the placeholder switch says it may be shown; the card
+     * uses this to decide about its page button rather than treating it as a normal lyric song.
+     */
+    public static boolean placeholderOnly() {
+        return !sLines.isEmpty() && LyricSource.placeholderLines(sLines);
     }
 
     /** Whether the last settled answer - not one still loading - had lines. See hasLyrics(). */

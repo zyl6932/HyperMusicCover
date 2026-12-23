@@ -240,6 +240,7 @@ object SettingsStore {
             lyricsTrans = p.getBoolean(SettingSpec.LYRIC_TRANS.key, state.lyricsTrans),
             lyricsRoma = p.getBoolean(SettingSpec.LYRIC_ROMA.key, state.lyricsRoma),
             lyricsOnline = p.getBoolean(SettingSpec.LYRIC_ONLINE.key, state.lyricsOnline),
+            lyricsPlaceholder = p.getBoolean(SettingSpec.LYRIC_SHOW_PLACEHOLDER.key, state.lyricsPlaceholder),
             lyricsAlign = p.getInt(SettingSpec.LYRIC_ALIGN.key, state.lyricsAlign),
             lyricSizeSp = p.getFloat(SettingSpec.LYRIC_SIZE.key, state.lyricSizeSp),
             lyricBgSizeSp = p.getFloat(SettingSpec.LYRIC_BG_SIZE.key, state.lyricBgSizeSp),

@@ -1033,6 +1033,20 @@ public final class Settings {
             .file("lyriconline");
 
     /**
+     * Whether a "no lyrics" line from the player's session or the Lyricon bridge is shown when
+     * nothing else answers, or dropped and the cover kept.
+     *
+     * Off by default, which is what the lyrics have done: the placeholder is not sung, and a line
+     * of "此歌曲为没有填词的纯音乐，请您欣赏" scrolling where the words would be is worse than the
+     * cover. On, it is kept as the last resort - asked only after every route below came up empty -
+     * so a song with nothing to sing says so instead of showing a blank page. A real lyric always
+     * wins over it.
+     */
+    public static final Bool LYRIC_SHOW_PLACEHOLDER = new Bool(SettingSpec.LYRIC_SHOW_PLACEHOLDER)
+            .op("lyricplaceholder", "on", Absent.TOGGLE)
+            .file("lyricplaceholder");
+
+    /**
      * Where the lines settle in their column: LockLyrics.ALIGN_LEFT, _CENTER or _RIGHT.
      *
      * Unlike the switches this cannot be drawn around once changed - the alignment is baked into every
