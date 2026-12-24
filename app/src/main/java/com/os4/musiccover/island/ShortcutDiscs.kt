@@ -9,6 +9,7 @@ import android.view.ViewConfiguration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -99,14 +100,14 @@ internal class ShortcutDiscs(
      * animation matrix, which the OEM does not write and drawnCentre does not read.
      */
     fun updateDiscs() {
-        // First, so that the discs below see the buttons as they will be drawn.
+        // Doze needs the root too, even before any island has called findRow().
+        val parent = discParent()
         holdButtonsThroughDoze()
         binding.applyInk()
         val d = discDiameter()
         val frame = discFrame(d)
         views.followHost.reset()
         views.host.transformMatrixToGlobal(views.followHost)
-        val parent = discParent()
         discToScreen.reset()
         parent.transformMatrixToGlobal(discToScreen)
         val placed = views.followHost.invert(views.hostInverse) && discToScreen.invert(discInverse)
@@ -496,13 +497,13 @@ internal class ShortcutDiscs(
      * icon, and otherwise stacked exactly as the buttons are, the shade's blur included.
      */
     fun discParent(): ViewGroup {
-        val root = views.followRoot?.get() as? ViewGroup ?: return views.host
-        var v: View? = views.left
-        while (v != null && v !== views.host) {
-            if (v === root) return root
-            v = v.parent as? View
+        val cached = views.followRoot?.get()
+        val root = shortcutRoot(views.left, views.host, cached, { it.parent as? View }) {
+            it is ViewGroup && it.id != View.NO_ID &&
+                runCatching { it.resources.getResourceEntryName(it.id) }.getOrNull() == "keyguard_root_view"
         }
-        return views.host
+        if (root !== cached) edits.followRoot = root?.let { WeakReference(it) }
+        return root as? ViewGroup ?: views.host
     }
 
     /** Right before the buttons' branch in [parent], with nothing but the other disc between. */
@@ -514,4 +515,22 @@ internal class ShortcutDiscs(
         for (i in at + 1 until slot) if (parent.getChildAt(i) !is ShortcutDisc) return false
         return true
     }
+}
+
+/** The shortcut subtree can move when a theme is reapplied. Only trust a live ancestor. */
+internal inline fun <T : Any> shortcutRoot(button: T, host: T, cached: T?,
+                                         parent: (T) -> T?, isRoot: (T) -> Boolean): T? {
+    if (cached != null) {
+        var v = parent(button)
+        while (v != null && v !== host) {
+            if (v === cached) return v
+            v = parent(v)
+        }
+    }
+    var v = parent(button)
+    while (v != null && v !== host) {
+        if (isRoot(v)) return v
+        v = parent(v)
+    }
+    return null
 }
