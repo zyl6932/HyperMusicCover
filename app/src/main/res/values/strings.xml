@@ -283,6 +283,8 @@
     <string name="mini_page_title">锁屏超级岛</string>
     <string name="mini_enabled">启用锁屏超级岛</string>
     <string name="mini_section_look">外观</string>
+    <string name="mini_hyperlight_sfg">同步 HyperLight 柔光玻璃</string>
+    <string name="mini_hyperlight_sfg_summary">锁屏岛和快捷按钮跟随 HyperLight 的柔光玻璃设置。切换预设后请重启系统界面。柔光玻璃不可用时使用系统效果。</string>
     <string name="mini_section_notifications">通知</string>
     <string name="mini_section_other">其他</string>
     <string name="mini_enabled_update_required">请在首页重启 SystemUI 后再修改设置</string>

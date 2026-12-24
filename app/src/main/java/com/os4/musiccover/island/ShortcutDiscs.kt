@@ -121,7 +121,7 @@ internal class ShortcutDiscs(
                 continue
             }
             if (disc == null) {
-                disc = ShortcutDisc(views.context)
+                disc = ShortcutDisc(views.context, shortcutButton = true)
                 discs[side] = disc
             }
             if (!discInPlace(disc, parent)) {
@@ -139,6 +139,7 @@ internal class ShortcutDiscs(
         // The squeeze from this frame's row, then the discs from the squeeze - in that order, or
         // the discs are a frame behind the pill that is pushing them.
         squeezeScene(d.toFloat())
+        var buttonDepth: Float? = null
         for (side in 0..1) {
             val button = button(side)
             val disc = discs[side]?.takeIf { it.visibility == View.VISIBLE } ?: continue
@@ -150,7 +151,11 @@ internal class ShortcutDiscs(
             val cx = discPoint[0] + outward * squeeze.discShift(side) * d * zoom
             // The doze's "gone" is judged on the fade on screen; what is written is the part
             // below the parent, which applies the rest itself.
-            val fade = if (unheldInDoze(chainFade(button)) == 0f) 0f
+            val screenFade = unheldInDoze(chainFade(button))
+            disc.followButtonFade(screenFade)
+            val depth = disc.buttonDoze
+            if (depth != null) buttonDepth = min(buttonDepth ?: 1f, depth)
+            val fade = if (screenFade == 0f) 0f
                 else chainFade(button, disc.parent as? View ?: views.host)
             // Placed and zoomed with the button; its squeeze is its shape, at its own pixels.
             var tx = cx - frame / 2f - disc.left
@@ -170,6 +175,7 @@ internal class ShortcutDiscs(
                 (d * squeeze.discScaleY(side)).roundToInt().coerceIn(1, frame))
             squeezeButton(side, button, d)
         }
+        MiniPlayerRuntime.followIslandDoze(buttonDepth)
     }
 
     // ---- the torch and the camera through the doze

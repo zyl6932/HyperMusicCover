@@ -1216,6 +1216,16 @@ public final class Gen {
         observers.add(new ObserverReg(cr, o));
     }
 
+    public static void unobserver(ContentResolver cr, ContentObserver o) {
+        cr.unregisterContentObserver(o);
+        observers.removeIf(r -> r.resolver == cr && r.observer == o);
+    }
+
+    public static void unreceiver(Context c, BroadcastReceiver receiver) {
+        c.unregisterReceiver(receiver);
+        receivers.removeIf(r -> r.context == c && r.receiver == receiver);
+    }
+
     public static void prefListener(SharedPreferences p,
                              SharedPreferences.OnSharedPreferenceChangeListener l) {
         if (refused("a preference listener")) return;

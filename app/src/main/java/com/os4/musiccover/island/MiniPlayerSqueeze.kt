@@ -30,8 +30,20 @@ import kotlin.math.sqrt
  * (MiniPlayerRuntime.material): this frame is the blur container, [element] replays the card's
  * recorded calls. It never takes a touch - the button above it keeps its own.
  */
-internal class ShortcutDisc(context: Context) : FrameLayout(context) {
+internal class ShortcutDisc(context: Context, shortcutButton: Boolean = false) : FrameLayout(context) {
     private val element = MaterialElement(context)
+
+    // Null on the small island and its flight copy, which fade with the pill.
+    var buttonDoze: Float? = if (shortcutButton) 0f else null
+        private set
+
+    fun followButtonFade(opacity: Float) {
+        val previous = buttonDoze ?: return
+        val depth = shortcutDoze(previous, MiniPlayerScene.fullScreenAodActive, opacity)
+        if (depth == previous) return
+        buttonDoze = depth
+        element.sfg?.dozeFrame(element, depth)
+    }
 
     private val cardTitle = TextView(context)
     private val cardText = TextView(context)

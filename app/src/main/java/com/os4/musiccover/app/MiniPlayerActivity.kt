@@ -124,9 +124,11 @@ internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) 
                                 push(MiniPlayerConfig.HEIGHT_RADIUS, heightDraft.roundToInt() / 2f)
                             },
                         )
-                        // A switch was here and is gone: the islands take the ordinary notification's
-                        // colours and soft glass and there is nothing to turn off. See
-                        // MiniPlayerConfig.NOTIFICATION_MATERIAL.
+                        SwitchPreference(title = stringResource(R.string.mini_hyperlight_sfg),
+                            summary = stringResource(R.string.mini_hyperlight_sfg_summary),
+                            checked = config.optBoolean(MiniPlayerConfig.HYPERLIGHT_SFG),
+                            enabled = ready,
+                            onCheckedChange = { push(MiniPlayerConfig.HYPERLIGHT_SFG, it) })
                         SwitchPreference(title = stringResource(R.string.mini_widen),
                             checked = config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH),
                             enabled = ready,

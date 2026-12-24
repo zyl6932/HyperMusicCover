@@ -272,6 +272,8 @@
     <string name="mini_page_title">Lock screen super island</string>
     <string name="mini_enabled">Enable the lock screen super island</string>
     <string name="mini_section_look">Appearance</string>
+    <string name="mini_hyperlight_sfg">Sync HyperLight Soft Glass</string>
+    <string name="mini_hyperlight_sfg_summary">Apply HyperLight Soft Glass to lock screen islands and shortcuts. Restart SystemUI after switching presets. Use system effects when Soft Glass is unavailable.</string>
     <string name="mini_section_notifications">Notifications</string>
     <string name="mini_section_other">Other</string>
     <string name="mini_enabled_update_required">Restart SystemUI from the home page before changing these settings</string>
