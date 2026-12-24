@@ -43,7 +43,8 @@ internal object IslandMaterial {
     class Recipe(val calls: List<Recorded>, val background: Drawable.ConstantState?, val signature: Any)
 
     /** The effect a lock screen row wears now, and the style its Context is fixed to. */
-    class State(val type: Any, val typeName: String, val effect: Any, val style: Any, val styleName: String) {
+    class State(val type: Any, val typeName: String, val effect: Any, val style: Any,
+                val styleName: String, val lightWallpaper: Boolean) {
         val key: String get() = "${effect.javaClass.simpleName}/$styleName"
     }
 
@@ -183,16 +184,19 @@ internal object IslandMaterial {
         val fullAod = fullAodMethod?.invoke(owner) as? Boolean ?: false
         val typeName = when ((material as Enum<*>).name) {
             "BLUR" -> "BLUR_ROW_ON_KEYGUARD"
-            "GLASS" -> when {
-                fullAod -> "GLASS_ROW_FULL_AOD"
-                light -> "GLASS_ROW_ON_KEYGUARD_LIGHT_WALL_PAPER"
-                else -> "GLASS_ROW_ON_KEYGUARD"
-            }
+            "GLASS" -> if (fullAod) "GLASS_ROW_FULL_AOD" else keyguardGlass(light)
             else -> (typeForMaterial?.get(material) as? Enum<*>)?.name ?: return null
         }
+        return effectState(typeName, style, light)
+    }
+
+    private fun keyguardGlass(light: Boolean) =
+        if (light) "GLASS_ROW_ON_KEYGUARD_LIGHT_WALL_PAPER" else "GLASS_ROW_ON_KEYGUARD"
+
+    private fun effectState(typeName: String, style: Any, light: Boolean): State? {
         val type = effectTypes?.firstOrNull { (it as Enum<*>).name == typeName } ?: return null
         val effect = rowEffects?.get(type) ?: return null
-        return State(type, typeName, effect, style, (style as Enum<*>).name)
+        return State(type, typeName, effect, style, (style as Enum<*>).name, light)
     }
 
     /** The media card's effect for the same state: its recipe stands in until a row's is recorded. */
@@ -259,13 +263,14 @@ internal object IslandMaterial {
                         }
                         val at = args.indexOfFirst { it === bg }
                         if (at < 0) return@hook chain.proceed()
+                        // A lower-level hook may edit its input in place. Save the unadjusted recipe.
+                        val original = Array(args.size) { i -> copyArray(args[i]) }
                         recordDepth++
                         try {
                             chain.proceed()
                         } finally {
                             recordDepth--
-                            // Copied: the OEM hands the same array to the next dressing, changed.
-                            list.add(Recorded(m, Array(args.size) { i -> copyArray(args[i]) }, at))
+                            list.add(Recorded(m, original, at))
                         }
                     }
                 }
@@ -372,16 +377,20 @@ internal object IslandMaterial {
 
     // ---- choosing and replaying
 
+    // The layer key and the replayed recipe must agree, including on a cold start in AOD.
+    private fun State.forSfg(): State? = if (typeName == "GLASS_ROW_FULL_AOD")
+        effectState(keyguardGlass(lightWallpaper), style, lightWallpaper) else this
+
     /** Whether a recipe with [key] is what the islands would wear now: worth dressing them again. */
     fun wouldWear(key: String): Boolean {
-        val s = state() ?: return false
+        val s = (if (HyperLightSfg.active) state()?.forSfg() else state()) ?: return false
         if (key == s.key) return true
         return recipes[s.key] == null && key == mediaKey(s)
     }
 
     /** The key the islands are dressed by; the last one known when the state cannot be read. */
-    fun islandKey(context: Context?): String? {
-        val k = state()?.key
+    fun islandKey(context: Context?, sfg: Boolean = false): String? {
+        val k = (if (sfg) state()?.forSfg() else state())?.key
         if (k != null) {
             if (k != lastKnownKey) {
                 lastKnownKey = k
@@ -402,25 +411,30 @@ internal object IslandMaterial {
      * card's for the same state meanwhile (kept, or likewise asked for). Throws when nothing is
      * there at all, for material() to fall back on its plain fill. Returns what it wore.
      */
-    fun replay(view: ImageView, classLoader: ClassLoader): String {
+    fun replay(view: ImageView, classLoader: ClassLoader, sfg: SfgMaterial?): String {
         val ctx = view.context
-        val key = islandKey(ctx) ?: error("no material state yet")
-        val s = state()
+        val current = state()
+        // A pill or disc dressed mid-wake must use the same SFG base as one already visible.
+        // Read the lock screen recipe without applying it to a live AOD row or media card.
+        val pinned = sfg != null && current?.typeName == "GLASS_ROW_FULL_AOD"
+        val s = if (pinned) current.forSfg() else current
+        val key = (if (pinned) s?.key else islandKey(ctx))
+            ?: return sfg?.beforeRecipe(view) ?: error("no material state yet")
         val row = recipes[key] ?: load(ctx, classLoader, key)
         val worn: String
         val recipe = if (row != null) {
             worn = key
             row
         } else {
-            s?.let { requestRow(it) }
+            if (!pinned) s?.let { requestRow(it) }
             val mk = s?.let(::mediaKey)
             val media = mk?.let { recipes[it] ?: load(ctx, classLoader, it) }
-            if (media == null) s?.let { requestMedia(it) }
+            if (media == null && !pinned) s?.let { requestMedia(it) }
             if (media == null) {
                 // Nothing to put on yet, and the recipe is on its way: a view already dressed
                 // keeps what it wears until it lands, rather than a plain fill for a frame.
                 dressedAs[view]?.let { return "kept $it" }
-                error("no recipe for $key")
+                return sfg?.beforeRecipe(view) ?: error("no recipe for $key")
             }
             worn = mk ?: "none"
             media
@@ -432,7 +446,7 @@ internal object IslandMaterial {
         }
         view.setImageDrawable(null)
         view.background = recipe.background?.newDrawable(ctx.resources)?.mutate()
-        play(view, recipe)
+        play(view, recipe, sfg)
         lastSdf?.let { sdf ->
             val args = sdf.args.copyOf()
             args[sdf.viewAt] = view
@@ -442,10 +456,11 @@ internal object IslandMaterial {
         return worn
     }
 
-    private fun play(view: View, recipe: Recipe) {
+    private fun play(view: View, recipe: Recipe, sfg: SfgMaterial? = null) {
         for (call in recipe.calls) {
-            val args = call.args.copyOf()
+            val args = Array(call.args.size) { copyArray(call.args[it]) }
             args[call.viewAt] = view
+            if (sfg?.replay(call.method.name, args) == false) continue
             // The recorded Context stays: it is the one fixed to the style (getFixUiModeContext),
             // and the blend reads its colours from it.
             call.method.invoke(null, *args)

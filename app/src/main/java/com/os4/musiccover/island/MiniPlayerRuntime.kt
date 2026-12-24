@@ -98,7 +98,9 @@ object MiniPlayerRuntime {
     @JvmStatic fun applyConfig(context: Context, raw: String?) {
         val saved = MiniPlayerConfig.apply(prefs(context), raw)
         DateStatus.configChanged()
-        val keep = JSONObject(saved).optBoolean(MiniPlayerConfig.NAV_KEEP_ON)
+        val config = JSONObject(saved)
+        syncSfg(context, config)
+        val keep = config.optBoolean(MiniPlayerConfig.NAV_KEEP_ON)
         if (keep != navKeepOnSaved) {
             navKeepOnSaved = keep
             ImmersiveHost.navKeepOnChanged()
@@ -106,6 +108,15 @@ object MiniPlayerRuntime {
         syncNotificationGrouping(context)
         lastRoot?.get()?.let { root -> root.post { attach(root, lastShortcutController?.get()) } }
         refresh()
+    }
+
+    private fun syncSfg(context: Context, config: JSONObject) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Gen.post { syncSfg(context, JSONObject(configJson(context))) }
+            return
+        }
+        HyperLightSfg.syncEnabled(context, config.optBoolean(MiniPlayerConfig.ENABLED) &&
+            config.optBoolean(MiniPlayerConfig.HYPERLIGHT_SFG))
     }
 
     private fun syncNotificationGrouping(context: Context) {
@@ -151,6 +162,8 @@ object MiniPlayerRuntime {
      */
     @JvmStatic
     fun retire() {
+        HyperLightSfg.stop()
+        clearSfg()
         installTask?.let { Gen.removeCallbacks(it) }
         installTask = null
         lastRebindAt = 0L
@@ -649,6 +662,18 @@ object MiniPlayerRuntime {
         lastBump = cause
     }
 
+    internal fun onHyperLightSfgChanged() {
+        if (!HyperLightSfg.active) clearSfg()
+        bumpGeneration(BUMP_SFG)
+        refreshSoon()
+        live().forEach { it.host.invalidate() }
+    }
+
+    private fun clearSfg() {
+        islandDepth = 0f
+        for (view in dressedViews) (view as? MaterialElement)?.sfg = null
+    }
+
     /** One dressing of [view]: counted against the view it lies in (a disc, the pill), with what last bumped the generation. */
     private fun countDressing(view: View) {
         val owner = view.parent as? View ?: view
@@ -695,7 +720,7 @@ object MiniPlayerRuntime {
         // The AOD's dim has the views (onAodDim puts its frames on them, settleAodDim gives
         // them back): a new key is taken once it is through, not in the middle of its run.
         if (aodDimArgs != null && islandKey != null) return materialGeneration
-        val k = IslandMaterial.islandKey(Main.sAppCtx)
+        val k = IslandMaterial.islandKey(Main.sAppCtx, HyperLightSfg.active)
         if (k != null && k != islandKey) {
             val was = islandKey
             islandKey = k
@@ -729,9 +754,8 @@ object MiniPlayerRuntime {
      * (notification_glass_params_on_keyguard -> _full_aod); the card's own listener
      * (MiuiMediaViewControllerImpl.mediaFullAodListener) puts them on its media_bg with
      * applyElementViewBlend and setMiGlassCompat. That happens outside any effect's apply, so
-     * the recipe recorder never sees it. A listener of our own takes the same frames and puts
-     * them on every view material() dressed, the way the card's does; once the wake's run is
-     * over, each is dressed from the recipe again.
+     * the recipe recorder never sees it. Native views take the same frames as the card.
+     * SFG takes only the depth, keeping the lock screen glass and blend throughout.
      */
     private val dressedViews: MutableSet<ImageView> =
         java.util.Collections.newSetFromMap(java.util.WeakHashMap())
@@ -756,6 +780,21 @@ object MiniPlayerRuntime {
 
 
     private var aodDimDepth = -1f
+
+    private var islandDepth = 0f
+
+    /** Once per pre-draw, after both shortcuts have followed their own fades. */
+    internal fun followIslandDoze(buttonDepth: Float?) {
+        if (!HyperLightSfg.active) return
+        val next = islandDoze(islandDepth, MiniPlayerScene.fullScreenAodActive, buttonDepth,
+            if (aodDimArgs != null) aodDimDepth else -1f)
+        if (next == islandDepth) return
+        islandDepth = next
+        for (view in dressedViews) {
+            val glass = (view as? MaterialElement)?.sfg ?: continue
+            if (!glass.shortcut) glass.dozeFrame(view, next)
+        }
+    }
 
     /**
      * A frame with the background blur off put the AOD's own flat item background on a view:
@@ -875,6 +914,8 @@ object MiniPlayerRuntime {
     /** One frame of the AOD's colours on one view, as the card's listener puts them on its media_bg. */
     private fun dimView(view: ImageView, args: Array<Any?>) {
         if (!view.isAttachedToWindow) return
+        // Even one notification blend or flat fill would override the SFG lock screen base.
+        if ((view as? MaterialElement)?.sfg != null) return
         val ctx = view.context
         val blurOpened = blurOpenedMethod?.let { runCatching { it.invoke(null, ctx) as Boolean }.getOrNull() } ?: true
         if (dimNoted.add(view)) {
@@ -889,7 +930,9 @@ object MiniPlayerRuntime {
                 val colours = IntArray(6) { args[4 + it] as Int }
                 blendMethod?.invoke(null, ctx, view, false, colours, false)
                 val params = args[10] as? FloatArray
-                if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
+                if (args[12] == true && params != null) {
+                    glassMethod?.invoke(null, view, params)
+                }
             } else {
                 val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
                     "com.android.systemui")
@@ -947,6 +990,7 @@ object MiniPlayerRuntime {
         var later = 0
         dimNoted.clear()
         for (view in dressedViews.toList()) {
+            if ((view as? MaterialElement)?.sfg != null) continue
             matNoteLimited("settle") {
                 "${matTag(view)} notif=${view in notificationDressedViews} " +
                     "attached=${view.isAttachedToWindow} -> ${if (!view.isAttachedToWindow) "on attach"
@@ -1096,6 +1140,7 @@ object MiniPlayerRuntime {
 
     private fun attach(root: View, shortcutController: Any?) {
         val config = JSONObject(configJson(root.context))
+        syncSfg(root.context, config)
         syncNotificationGrouping(root.context)
         val host = root.rootView as? ViewGroup ?: return
         val old = synchronized(controllers) { controllers[host] }
@@ -1834,11 +1879,28 @@ object MiniPlayerRuntime {
     @JvmStatic fun stackForProbe(): ViewGroup? = live().firstNotNullOfOrNull { it.stackForProbe() }
 
 
+    /** A bounded ADB reply without the notification, touch or media traces in op mini. */
+    @JvmStatic fun describeSfg(): String {
+        val glass = dressedViews.asSequence().filter { it.isAttachedToWindow && it.isShown }
+            .mapNotNull { view ->
+                val sfg = (view as? MaterialElement)?.sfg ?: return@mapNotNull null
+                val kind = when {
+                    sfg.shortcut -> "button"
+                    view.parent is ShortcutDisc -> "small"
+                    else -> "pill"
+                }
+                "$kind(rev=${sfg.snapshot.revision},brightness=${sfg.brightness})"
+            }.take(8).joinToString()
+        return "sync=${HyperLightSfg.active} gen=$materialGeneration " +
+            "fullAod=${MiniPlayerScene.fullScreenAodActive} frames=$aodDimFrames " +
+            "anim=${aodDimArgs != null} islandDepth=$islandDepth glass=[$glass]"
+    }
+
     /** For `op mini`: the pill, the card, and the torch button's chain as they are right now. */
     @JvmStatic fun describe(): String {
         val sb = StringBuilder("gone: " + synchronized(goneLog) { goneLog.joinToString(" ; ") } +
             " || material=$islandKey gen=$materialGeneration " +
-            "${IslandMaterial.describe()} " +
+            "${IslandMaterial.describe()} ${HyperLightSfg.describe()} " +
             "aod=${MiniPlayerScene.aodActive} ${describeAodDim()} ${describeMatLog()} ${describeDressCount()} || ${LockIslands.describe()} || touches: " +
             synchronized(touchLog) { touchLog.joinToString(" ; ") })
         synchronized(controllers) { controllers.values.toList() }.forEach { held ->
@@ -2124,7 +2186,13 @@ object MiniPlayerRuntime {
         countDressing(view)
         if (notificationStyle) notificationDressedViews.add(view)
         else notificationDressedViews.remove(view)
-        runCatching {
+        val element = view as? MaterialElement
+        val buttonDoze = (view.parent as? ShortcutDisc)?.buttonDoze
+        val glass = if (element == null) null else HyperLightSfg.forMaterial(ctx)?.let {
+            SfgMaterial(it, IslandMaterial.state()?.lightWallpaper == true, shortcut = buttonDoze != null)
+        }
+        fun dress(sfg: SfgMaterial?) {
+            element?.sfg = sfg
             val res = ctx.resources
             fun id(type: String, name: String): Int =
                 res.getIdentifier(name, type, "com.android.systemui").also {
@@ -2137,21 +2205,33 @@ object MiniPlayerRuntime {
                 util.getMethod("applyContainerViewBlur", Context::class.java, View::class.java,
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                     Boolean::class.javaPrimitiveType).invoke(null, ctx, container, 0, 0, false)
+                fun radius(name: String): Int {
+                    val px = res.getDimensionPixelSize(id("dimen", name))
+                    return sfg?.snapshot?.glassRadius(px) ?: px
+                }
+                val small = radius("notification_glass_small_blur_max_radius")
+                val big = radius("notification_glass_big_blur_max_radius")
                 View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType).invoke(container,
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius")),
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius")))
+                    Int::class.javaPrimitiveType).invoke(container, small, big)
                 runCatching {
                     Class.forName("miuix.core.util.MiuiBlurUtils", false, classLoader)
                         .getMethod("setMiBlurWinType", View::class.java).invoke(null, container)
                 }
                 if (notificationStyle) matchRowContainer(container)
+                sfg?.container(container, small, big)
             } }
-            val worn = IslandMaterial.replay(view, classLoader)
+            val worn = IslandMaterial.replay(view, classLoader, sfg)
+            sfg?.apply(view, buttonDoze ?: islandDepth)
             dressedViews.add(view)
             noteDressing(view, worn, missed)
             // Dressed in the AOD - a small island coming up there: dimmed as the rest are.
             aodDimArgs?.let { run { dimView(view, it) } }
+        }
+        runCatching { dress(glass) }.recoverCatching { error ->
+            if (glass == null) throw error
+            // A missing vendor setter must leave the unmodified OEM path usable.
+            matNoteLimited("dress") { "SFG unavailable: $error" }
+            dress(null)
         }.onFailure { error ->
             val cause = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
             if (!materialFailed) {
@@ -2245,7 +2325,8 @@ private const val BUMP_KEY = 0
 private const val BUMP_RECIPE = 1
 private const val BUMP_AOD_ATTACH = 2
 private const val BUMP_AOD_ADOPT = 3
-private val BUMP_NAMES = arrayOf("key", "recipe", "aodAttach", "aodAdopt")
+private const val BUMP_SFG = 4
+private val BUMP_NAMES = arrayOf("key", "recipe", "aodAttach", "aodAdopt", "sfg")
 
 /** The full-screen AOD's colour run quiet this long: over, whether or not it said so. */
 private const val AOD_DIM_SETTLE_MS = 600L

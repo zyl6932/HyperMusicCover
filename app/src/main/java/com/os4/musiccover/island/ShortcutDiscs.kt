@@ -9,6 +9,7 @@ import android.view.ViewConfiguration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -99,14 +100,14 @@ internal class ShortcutDiscs(
      * animation matrix, which the OEM does not write and drawnCentre does not read.
      */
     fun updateDiscs() {
-        // First, so that the discs below see the buttons as they will be drawn.
+        // Doze needs the root too, even before any island has called findRow().
+        val parent = discParent()
         holdButtonsThroughDoze()
         binding.applyInk()
         val d = discDiameter()
         val frame = discFrame(d)
         views.followHost.reset()
         views.host.transformMatrixToGlobal(views.followHost)
-        val parent = discParent()
         discToScreen.reset()
         parent.transformMatrixToGlobal(discToScreen)
         val placed = views.followHost.invert(views.hostInverse) && discToScreen.invert(discInverse)
@@ -120,7 +121,7 @@ internal class ShortcutDiscs(
                 continue
             }
             if (disc == null) {
-                disc = ShortcutDisc(views.context)
+                disc = ShortcutDisc(views.context, shortcutButton = true)
                 discs[side] = disc
             }
             if (!discInPlace(disc, parent)) {
@@ -138,6 +139,7 @@ internal class ShortcutDiscs(
         // The squeeze from this frame's row, then the discs from the squeeze - in that order, or
         // the discs are a frame behind the pill that is pushing them.
         squeezeScene(d.toFloat())
+        var buttonDepth: Float? = null
         for (side in 0..1) {
             val button = button(side)
             val disc = discs[side]?.takeIf { it.visibility == View.VISIBLE } ?: continue
@@ -149,7 +151,11 @@ internal class ShortcutDiscs(
             val cx = discPoint[0] + outward * squeeze.discShift(side) * d * zoom
             // The doze's "gone" is judged on the fade on screen; what is written is the part
             // below the parent, which applies the rest itself.
-            val fade = if (unheldInDoze(chainFade(button)) == 0f) 0f
+            val screenFade = unheldInDoze(chainFade(button))
+            disc.followButtonFade(screenFade)
+            val depth = disc.buttonDoze
+            if (depth != null) buttonDepth = min(buttonDepth ?: 1f, depth)
+            val fade = if (screenFade == 0f) 0f
                 else chainFade(button, disc.parent as? View ?: views.host)
             // Placed and zoomed with the button; its squeeze is its shape, at its own pixels.
             var tx = cx - frame / 2f - disc.left
@@ -169,6 +175,7 @@ internal class ShortcutDiscs(
                 (d * squeeze.discScaleY(side)).roundToInt().coerceIn(1, frame))
             squeezeButton(side, button, d)
         }
+        MiniPlayerRuntime.followIslandDoze(buttonDepth)
     }
 
     // ---- the torch and the camera through the doze
@@ -496,13 +503,13 @@ internal class ShortcutDiscs(
      * icon, and otherwise stacked exactly as the buttons are, the shade's blur included.
      */
     fun discParent(): ViewGroup {
-        val root = views.followRoot?.get() as? ViewGroup ?: return views.host
-        var v: View? = views.left
-        while (v != null && v !== views.host) {
-            if (v === root) return root
-            v = v.parent as? View
+        val cached = views.followRoot?.get()
+        val root = shortcutRoot(views.left, views.host, cached, { it.parent as? View }) {
+            it is ViewGroup && it.id != View.NO_ID &&
+                runCatching { it.resources.getResourceEntryName(it.id) }.getOrNull() == "keyguard_root_view"
         }
-        return views.host
+        if (root !== cached) edits.followRoot = root?.let { WeakReference(it) }
+        return root as? ViewGroup ?: views.host
     }
 
     /** Right before the buttons' branch in [parent], with nothing but the other disc between. */
@@ -514,4 +521,22 @@ internal class ShortcutDiscs(
         for (i in at + 1 until slot) if (parent.getChildAt(i) !is ShortcutDisc) return false
         return true
     }
+}
+
+/** The shortcut subtree can move when a theme is reapplied. Only trust a live ancestor. */
+internal inline fun <T : Any> shortcutRoot(button: T, host: T, cached: T?,
+                                         parent: (T) -> T?, isRoot: (T) -> Boolean): T? {
+    if (cached != null) {
+        var v = parent(button)
+        while (v != null && v !== host) {
+            if (v === cached) return v
+            v = parent(v)
+        }
+    }
+    var v = parent(button)
+    while (v != null && v !== host) {
+        if (isRoot(v)) return v
+        v = parent(v)
+    }
+    return null
 }

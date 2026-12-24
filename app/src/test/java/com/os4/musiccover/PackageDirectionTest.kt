@@ -52,7 +52,9 @@ class PackageDirectionTest {
 
     private fun appSide(rel: String) = packageOfFile(rel) in appPackages || rel == "MainActivity.kt"
 
-    private fun appTarget(target: String) = packageOfTarget(target) in appPackages || target == "MainActivity"
+    // MainScreen is the top-level composable in MainActivity.kt, imported by AppNavHost.
+    private fun appTarget(target: String) = packageOfTarget(target) in appPackages ||
+        target == "MainActivity" || target == "MainScreen"
 
     private fun imports(): List<Import> = root.walkTopDown()
         .filter { it.isFile && (it.extension == "java" || it.extension == "kt") }

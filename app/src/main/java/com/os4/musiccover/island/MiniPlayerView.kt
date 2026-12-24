@@ -284,6 +284,7 @@ internal class MiniPlayerView(context: Context) : FrameLayout(context) {
                 // A fresh view also drops the previous vendor blur/material state. Only for
                 // another effect: the same one dressed with new values keeps its layer, and the
                 // animation running in it (PR #15).
+                materialLayer.sfg = null
                 removeView(materialLayer)
                 materialLayer = MaterialElement(context).apply {
                     scaleType = ImageView.ScaleType.FIT_XY
