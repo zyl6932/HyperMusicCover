@@ -656,8 +656,15 @@ internal class MiniPlayerController(
             Gen.ownView(host, it)
         }
         val frameHeight = shortcutDiscs.discFrame(d)
-        if (!smallWide && (view.layoutParams.width != frame || view.layoutParams.height != frameHeight))
+        view.isSmallIsland = true
+        view.smallIslandRim = true
+        // addView with matching LayoutParams is not a layout: force the first frame so the
+        // ShortcutDisc and its Hyperlight host both have real dimensions before dressing.
+        if (!smallWide && (view.layoutParams.width != frame ||
+                view.layoutParams.height != frameHeight ||
+                view.width != frame || view.height != frameHeight)) {
             resizeSmallIsland(view, frame, frameHeight)
+        }
         view.dress(discMaterialGeneration()) {
             MiniPlayerRuntime.material(it, loader, notificationMaterial())
         }

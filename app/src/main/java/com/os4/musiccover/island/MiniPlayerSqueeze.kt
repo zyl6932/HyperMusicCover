@@ -1,10 +1,13 @@
 package com.os4.musiccover.island
 import com.os4.musiccover.Gen
+import com.os4.musiccover.Xp
 import com.os4.musiccover.cover.CoverMorphMotion
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
@@ -32,6 +35,8 @@ import kotlin.math.sqrt
  */
 internal class ShortcutDisc(context: Context) : FrameLayout(context) {
     private val element = MaterialElement(context)
+    /** Identity only: lets material() choose the small island's real uf0 path. */
+    var isSmallIsland = false
 
     private val cardTitle = TextView(context)
     private val cardText = TextView(context)
@@ -155,10 +160,24 @@ internal class ShortcutDisc(context: Context) : FrameLayout(context) {
             placeElement()
         }
 
+    /**
+     * Squeeze frames place children directly. Measure as well as layout: Hyperlight's uf0 reads
+     * measuredWidth/measuredHeight unless its actual-size flag is set, and layout-only children
+     * otherwise keep 0x0 there even though their visible bounds are non-zero.
+     */
+    private fun layoutExact(view: View, left: Int, top: Int, width: Int, height: Int) {
+        if (width > 0 && height > 0 &&
+            (view.measuredWidth != width || view.measuredHeight != height || view.isLayoutRequested)) {
+            view.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        }
+        view.layout(left, top, left + width, top + height)
+    }
+
     private fun placeElement() {
         val l = (width - shapeW) / 2 + shapeDx
         val t = (height - shapeH) / 2
-        element.layout(l, t, l + shapeW, t + shapeH)
+        layoutExact(element, l, t, shapeW, shapeH)
         if (cardWords.visibility == View.VISIBLE) {
             val inset = (min(shapeW, shapeH) * (1f - ICON_SHARE) / 2f).toInt()
             val textLeft = l + min(shapeW, shapeH) - inset + (4 * resources.displayMetrics.density).toInt()
@@ -262,6 +281,37 @@ internal class ShortcutDisc(context: Context) : FrameLayout(context) {
         live?.let { if (kotlin.math.abs(it.alpha - alpha) > 0.002f) it.alpha = alpha }
     }
 
+    /** One line each time the disc that is actually drawn changes shape or is dressed. */
+    private var lastDraw = ""
+    /** Supplementary rim retained from the on-device-verified small island appearance. */
+    var smallIslandRim = false
+    private var rimDrawable: GradientDrawable? = null
+
+    override fun dispatchDraw(canvas: Canvas) {
+        if (isShown && width > 0 && height > 0) {
+            val state = "${width}x${height} ${glassInfo()}" +
+                " bg=${element.background?.javaClass?.simpleName}"
+            if (state != lastDraw) {
+                lastDraw = state
+                Xp.log("MCMini: disc draw $state")
+            }
+        }
+        super.dispatchDraw(canvas)
+        if (smallIslandRim && shapeW > 1 && shapeH > 1) {
+            val d = rimDrawable ?: GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x00000000)
+                setStroke((0.8f * resources.displayMetrics.density).toInt().coerceAtLeast(1),
+                    0x66FFFFFF)
+                rimDrawable = this
+            }
+            val l = (width - shapeW) / 2 + shapeDx
+            val t = (height - shapeH) / 2
+            d.setBounds(l, t, l + shapeW, t + shapeH)
+            d.draw(canvas)
+        }
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) =
         placeElement()
 
@@ -270,9 +320,22 @@ internal class ShortcutDisc(context: Context) : FrameLayout(context) {
         // The recipe gives the element the card's own corner; the disc's is its own.
         element.outlineProvider = elementShape
         element.clipToOutline = true
+        // If an animated frame is larger than the shape clip, let the element draw its own circle
+        // instead of cutting the glass and its rim back to the icon's box.
+        if (shapeW > 1 && shapeH > 1 &&
+            (element.width > shapeW || element.height > shapeH)) {
+            clipToOutline = false
+            element.clipToOutline = false
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = false
+
+    /** For the glass log: the shape the frame clip cuts, and the element it is dressing. */
+    fun glassInfo(): String =
+        "shape=${shapeW}x${shapeH} frame=${width}x${height} clip=$clipToOutline " +
+            "elem=${element.width}x${element.height}/${element.clipToOutline}" +
+            " measured=${element.measuredWidth}x${element.measuredHeight}"
 
     companion object {
         /** A small island's picture against its glass; a pill's bare picture against its height. */

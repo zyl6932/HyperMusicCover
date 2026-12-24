@@ -296,6 +296,7 @@ internal object IslandMaterial {
         val row = chain.args.firstOrNull() as? View
         val bg = if (effectDepth == 0 && recording == null) rowBackground(row) else null
         if (bg != null) {
+            HyperLightGlass.noteBackground(bg.background)
             recordTarget = bg
             recording = ArrayList()
         }

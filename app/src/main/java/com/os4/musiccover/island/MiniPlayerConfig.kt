@@ -7,7 +7,7 @@ import org.json.JSONObject
 /** Portable settings for the HyperChanger lockscreen mini player. */
 object MiniPlayerConfig {
     /** Sent by SystemUI so the settings app can reject an older loaded module. */
-    const val SCHEMA_VERSION = 9
+    const val SCHEMA_VERSION = 10
     const val ENABLED = "enabled"
     const val WIDTH = "widthDp"
     const val HEIGHT_RADIUS = "heightRadiusDp"
@@ -48,8 +48,15 @@ object MiniPlayerConfig {
     /** The row lifted off a low under-display fingerprint sensor (MiniPlayerRuntime.fingerprintArea, #66). */
     const val FOD_LIFT = "fodLift"
 
+    /**
+     * Let Hyperlight's liquid glass draw the islands when its own "使用液态玻璃" is on
+     * (HyperLightGlass). Off by default, as every new switch here: the islands keep the
+     * notification row's recorded soft material until the user asks for the glass.
+     */
+    const val HYPERLIGHT_GLASS = "hyperlightGlass"
+
     private val switches = setOf(ENABLED, ADAPTIVE_WIDTH, NAV_KEEP_ON, FOD_LIFT,
-        NORMALS_IN_STACK, STATUS_AT_DATE)
+        NORMALS_IN_STACK, STATUS_AT_DATE, HYPERLIGHT_GLASS)
 
     private val defaults = linkedMapOf<String, Any>(
         ENABLED to false,
@@ -66,15 +73,16 @@ object MiniPlayerConfig {
         NAV_KEEP_ON to false,
         STATUS_AT_DATE to true,
         FOD_LIFT to true,
+        HYPERLIGHT_GLASS to false,
     )
 
     @JvmStatic fun defaultJson(): String = normalizedJson(null)
 
     /**
      * The config as the module will use it: the switches ([ENABLED], [ADAPTIVE_WIDTH],
-     * [NAV_KEEP_ON], [FOD_LIFT], [NORMALS_IN_STACK], [STATUS_AT_DATE]) and the height radius from
-     * the input, and the width and the artwork radius always at the values above. The height radius
-     * is shared by the island and both shortcut discs.
+     * [NAV_KEEP_ON], [FOD_LIFT], [NORMALS_IN_STACK], [STATUS_AT_DATE], [HYPERLIGHT_GLASS]) and
+     * the height radius from the input, and the width and the artwork radius always at the values
+     * above. The height radius is shared by the island and both shortcut discs.
      *
      * 221dp is the requested pill width before the runtime fits it between the shortcuts.
      *
