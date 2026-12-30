@@ -323,26 +323,20 @@ internal fun QuickToolsPage(
         onBack = onBack,
         actions = {
             if (editing) {
-                val isDefault = config.slots == qtDefaultSlots()
-                val canReset = !isDefault
+                // 恢复默认 as a page action in the bar, same as the 指纹快捷功能 page.
                 if (LocalOs4Ui.current) {
-                    GlassIconButton(onClick = { if (canReset) dialog = QtDialog.RESET }) {
+                    GlassIconButton(onClick = { dialog = QtDialog.RESET }) {
                         Icon(
                             Icons.Rounded.Refresh,
                             stringResource(R.string.quicktools_reset),
                             modifier = Modifier.size(24.dp),
-                            tint = if (canReset) MiuixTheme.colorScheme.onSurface
-                            else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
+                            tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
                 } else {
-                    IconButton(enabled = canReset, onClick = { dialog = QtDialog.RESET }) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            stringResource(R.string.quicktools_reset),
-                            tint = if (canReset) MiuixTheme.colorScheme.onBackground
-                            else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
-                        )
+                    IconButton(onClick = { dialog = QtDialog.RESET }) {
+                        Icon(Icons.Rounded.Refresh, stringResource(R.string.quicktools_reset),
+                            tint = MiuixTheme.colorScheme.onBackground)
                     }
                 }
             }
