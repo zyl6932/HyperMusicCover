@@ -7,8 +7,8 @@ import org.json.JSONObject
 /**
  * Constants and portable JSON settings for the HarmonyOS-style lock screen QuickTools menu.
  *
- * All geometry, color, timing, and spring parameters come directly from the clean-room
- * specification in docs/harmonyos-quick-tools.md.
+ * All geometry, color, timing, and spring parameters come from the clean-room HarmonyOS
+ * QuickTools behaviour this menu mirrors.
  */
 object QuickToolsConfig {
     const val SCHEMA_VERSION = 1

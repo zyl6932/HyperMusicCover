@@ -578,6 +578,9 @@ internal class QuickToolsOverlayView(
             bloomR: Float,
             bloomStrength: Float,
         ) {
+            val drawChanged = this.progress != progress || this.darkWallpaper != darkWallpaper ||
+                this.bloomCx != bloomCx || this.bloomCy != bloomCy ||
+                this.bloomR != bloomR || this.bloomStrength != bloomStrength
             this.progress = progress
             this.darkWallpaper = darkWallpaper
             this.bloomCx = bloomCx
@@ -591,7 +594,9 @@ internal class QuickToolsOverlayView(
             } else {
                 applyFallbackBlur(progress, radiusPx)
             }
-            invalidate()
+            // Called from the pre-draw sync every frame the panel is up: invalidating an
+            // unchanged full-screen backdrop kept a settled, open panel redrawing forever.
+            if (drawChanged) invalidate()
         }
 
         fun clearImmediate() {
@@ -1037,6 +1042,9 @@ internal class QuickToolsOverlayView(
             if (abs(scale - 1f) < 0.0005f) {
                 return if (applied) restoreAll() else false
             }
+            // Return true only when something was actually written: this runs from the pre-draw
+            // sync every frame, and its caller invalidates the host window on true. Returning
+            // true for an unchanged scale kept the shade window redrawing while the panel rested.
             var changed = false
             for (v in targets) {
                 if (!v.isAttachedToWindow) continue
@@ -1053,11 +1061,17 @@ internal class QuickToolsOverlayView(
                     val py = if (hostCenterY > 0f) hostCenterY - oy else v.height / 2f
                     Saved(v.scaleX, v.scaleY, v.pivotX, v.pivotY, px, py)
                 }
-                v.pivotX = orig.localPivotX
-                v.pivotY = orig.localPivotY
-                v.scaleX = orig.scaleX * scale
-                v.scaleY = orig.scaleY * scale
-                changed = true
+                val sx = orig.scaleX * scale
+                val sy = orig.scaleY * scale
+                if (v.pivotX != orig.localPivotX || v.pivotY != orig.localPivotY ||
+                    v.scaleX != sx || v.scaleY != sy
+                ) {
+                    v.pivotX = orig.localPivotX
+                    v.pivotY = orig.localPivotY
+                    v.scaleX = sx
+                    v.scaleY = sy
+                    changed = true
+                }
             }
             if (changed) applied = true
             return changed

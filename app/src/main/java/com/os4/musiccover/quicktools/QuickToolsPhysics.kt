@@ -10,7 +10,7 @@ import kotlin.math.tan
 
 /**
  * Pure JVM physics, timing curves, polar geometry, and sector hit-testing for HarmonyOS
- * QuickTools. All parameters match docs/harmonyos-quick-tools.md.
+ * QuickTools. All parameters match the HarmonyOS QuickTools behaviour this menu mirrors.
  */
 object QuickToolsPhysics {
     const val CHILD_INDEX_NONE = -1

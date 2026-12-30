@@ -71,6 +71,9 @@ object QuickToolsRuntime {
     private var detachListener: View.OnAttachStateChangeListener? = null
     private var hostDetachListener: View.OnAttachStateChangeListener? = null
 
+    /** The OEM glyph's own imageAlpha before we hid it with 0; restored on detach/retire. */
+    private var leftNativeImageAlpha = 255
+
     private var leftDiscVisible = false
     private var leftDiscCx = 0f
     private var leftDiscCy = 0f
@@ -289,9 +292,14 @@ object QuickToolsRuntime {
                 if (args.size >= 2 && "onBottomIconDarkModeChanged" == args[1]) {
                     val b = args[0] as? Bundle
                     if (b != null) {
-                        val nextDark = b.getBoolean("isIconDarkMode", true)
-                        if (nextDark != darkWallpaper) {
-                            darkWallpaper = nextDark
+                        // The OEM's isIconDarkMode is isIconDarkMode = mBottomIconIsDeep =
+                        // (bottom_icon_rect == 1): true means the wallpaper under the bottom
+                        // icons is light and the icons should be drawn dark. Our darkWallpaper
+                        // is the opposite polarity (true = dark wallpaper, light ink).
+                        val iconDark = b.getBoolean("isIconDarkMode", true)
+                        val nextDarkWallpaper = !iconDark
+                        if (nextDarkWallpaper != darkWallpaper) {
+                            darkWallpaper = nextDarkWallpaper
                             Gen.post { syncVisualState() }
                         }
                     }
@@ -387,7 +395,7 @@ object QuickToolsRuntime {
                     runCatching { attach(candidateHost, shortcutControllerRef?.get()) }
                 }
             }
-            leftImageRef?.get()?.let { if (it.imageAlpha != 0) it.imageAlpha = 0 }
+            hideNativeGlyph(leftImageRef?.get())
         }
         val av = anchorView ?: return false
         val ov = overlayView ?: return false
@@ -607,7 +615,8 @@ object QuickToolsRuntime {
         val leftImg = findImageView(left)
         val existingLeft = leftRef?.get()
         if (existingLeft === left && anchorView?.isAttachedToWindow == true && overlayView?.isAttachedToWindow == true) {
-            hideNativeLeftGlyph(leftImg)
+            if (leftImg != null && leftImg.imageAlpha != 0) leftNativeImageAlpha = leftImg.imageAlpha
+            hideNativeGlyph(leftImg)
             syncVisualState()
             return
         }
@@ -629,7 +638,8 @@ object QuickToolsRuntime {
 
         // Infer initial dark/light wallpaper polarity from native icon tint before first callback.
         readInitialDarkMode(leftImg)
-        hideNativeLeftGlyph(leftImg)
+        leftNativeImageAlpha = leftImg?.imageAlpha ?: 255
+        hideNativeGlyph(leftImg)
 
         val sysCtx = host.context
         val density = sysCtx.resources.displayMetrics.density
@@ -703,7 +713,7 @@ object QuickToolsRuntime {
 
         // Re-apply imageAlpha=0 if OEM reset drawable/tint during a theme/shortcut update.
         val img = leftImageRef?.get() ?: findImageView(left)?.also { leftImageRef = WeakReference(it) }
-        if (img != null && img.imageAlpha != 0) img.imageAlpha = 0
+        if (img != null) hideNativeGlyph(img)
 
         // Keep anchorView strictly AFTER the shortcut branch in kgRoot so it always renders ABOVE
         // ShortcutDiscs.discs[0] and never interferes with ShortcutDiscs.discInPlace().
@@ -1018,14 +1028,18 @@ object QuickToolsRuntime {
         return null
     }
 
-    private fun hideNativeLeftGlyph(img: ImageView?) {
+    /** Hides the OEM glyph with imageAlpha 0, remembering the OEM's own value to hand back. */
+    private fun hideNativeGlyph(img: ImageView?) {
         if (img == null) return
-        img.imageAlpha = 0
+        if (img.imageAlpha != 0) {
+            leftNativeImageAlpha = img.imageAlpha
+            img.imageAlpha = 0
+        }
     }
 
     private fun restoreNativeLeftGlyph() {
         leftImageRef?.get()?.let { img ->
-            runCatching { img.imageAlpha = 255 }
+            runCatching { img.imageAlpha = leftNativeImageAlpha }
         }
     }
 
@@ -1053,6 +1067,8 @@ object QuickToolsRuntime {
         stateMachine.abort(immediate = true)
         anchorOriginFrozen = false
         Fingerprint.setTemporaryHide(false)
+        // Release the torch callback and battery receiver with the views; attach() restarts them.
+        actions?.stop()
         restoreNativeLeftGlyph()
         val host = hostRef?.get()
         val pd = preDrawListener
@@ -1075,11 +1091,13 @@ object QuickToolsRuntime {
         anchorView?.let { av ->
             av.stopAnimations()
             runCatching { (av.parent as? ViewGroup)?.removeView(av) }
+            Gen.unownView(av)
         }
         anchorView = null
         overlayView?.let { ov ->
             ov.forceCleanup()
             runCatching { (ov.parent as? ViewGroup)?.removeView(ov) }
+            Gen.unownView(ov)
         }
         overlayView = null
     }
@@ -1127,6 +1145,7 @@ object QuickToolsRuntime {
         shortcutControllerRef = null
         leftDiscVisible = false
         leftDiscUpdatedAt = 0L
+        leftNativeImageAlpha = 255
         gestureOwnsTouch = false
         gestureStartedOnAnchor = false
         activePointerId = MotionEvent.INVALID_POINTER_ID

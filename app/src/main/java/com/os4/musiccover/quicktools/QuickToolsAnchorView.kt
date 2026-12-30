@@ -110,6 +110,7 @@ internal class QuickToolsAnchorView(
     private var glyphHasBuiltInAlpha = true
     private var iconScale = QuickToolsConfig.DEFAULT_ICON_SCALE
     private var lastTint = 0
+    private var lastFlashFill = 0
     private var runningFrame = false
     private var lastFrameNs = 0L
 
@@ -256,8 +257,14 @@ internal class QuickToolsAnchorView(
         val nextFlashVis = if (persistentFlash) VISIBLE else GONE
         if (flashFillView.visibility != nextFlashVis) flashFillView.visibility = nextFlashVis
         if (persistentFlash) {
+            // setVisualState runs on every pre-draw; GradientDrawable.setColor always calls
+            // invalidateSelf(), so writing the same colour each frame kept the window redrawing
+            // at the display's rate for as long as the flashlight stayed on.
             val fill = if (darkWallpaper) QuickToolsConfig.HIT_BG_DARK else QuickToolsConfig.HIT_BG_LIGHT
-            flashFillDrawable.setColor(fill)
+            if (fill != lastFlashFill) {
+                lastFlashFill = fill
+                flashFillDrawable.setColor(fill)
+            }
         }
 
         if (changed) {

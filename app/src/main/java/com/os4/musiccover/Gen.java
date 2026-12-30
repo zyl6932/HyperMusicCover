@@ -1468,6 +1468,11 @@ public final class Gen {
         ownViews.add(new OwnedView(parent, v));
     }
 
+    /** The caller has already taken its view out; drop the ledger entry so it is not kept alive. */
+    public static void unownView(View v) {
+        ownViews.removeIf(o -> o.view == v);
+    }
+
     public static void ownWindow(WindowManager manager, View v) {
         if (refused("a window")) {
             try {

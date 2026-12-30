@@ -47,6 +47,8 @@ internal class QuickToolsActions(
     private var backFlashCameraId: String? = null
     private var torchCb: CameraManager.TorchCallback? = null
     private var batteryReceiver: BroadcastReceiver? = null
+    private var torchExecutor: java.util.concurrent.ExecutorService? = null
+    private var torchGeneration = 0
     private var registered = false
 
     val isFlashDisabled: Boolean
@@ -55,13 +57,16 @@ internal class QuickToolsActions(
     fun start() {
         if (registered) return
         registered = true
-        registerTorch()
+        registerTorchAsync()
         registerBattery()
     }
 
     fun stop() {
         if (!registered) return
         registered = false
+        torchGeneration++
+        torchExecutor?.shutdownNow()
+        torchExecutor = null
         val cm = cameraManager
         val cb = torchCb
         if (cm != null && cb != null) {
@@ -75,45 +80,69 @@ internal class QuickToolsActions(
         batteryReceiver = null
     }
 
-    private fun registerTorch() {
+    /**
+     * Enumerating cameras and getCameraCharacteristics are binder calls into cameraserver; they
+     * run on this feature's worker so attaching does not block SystemUI's main thread on the
+     * lock screen. The callback is registered back on the main thread so stop() cannot race it.
+     */
+    private fun registerTorchAsync() {
+        val gen = ++torchGeneration
+        val exec = Gen.executor("mc-qt-torch")
+        torchExecutor = exec
         runCatching {
-            val cm = context.getSystemService(CameraManager::class.java) ?: return
-            cameraManager = cm
-            var chosen: String? = null
-            for (cid in cm.cameraIdList) {
-                val ch = cm.getCameraCharacteristics(cid)
-                val hasFlash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                val facing = ch.get(CameraCharacteristics.LENS_FACING)
-                if (hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                    chosen = cid
-                    break
+            exec.execute {
+                runCatching {
+                    val cm = context.getSystemService(CameraManager::class.java) ?: return@runCatching
+                    var chosen: String? = null
+                    for (cid in cm.cameraIdList) {
+                        val ch = cm.getCameraCharacteristics(cid)
+                        val hasFlash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                        val facing = ch.get(CameraCharacteristics.LENS_FACING)
+                        if (hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                            chosen = cid
+                            break
+                        }
+                    }
+                    Gen.post { finishRegisterTorch(gen, cm, chosen) }
+                }.onFailure {
+                    Xp.w(tag + "torch monitor failed: $it")
                 }
             }
-            backFlashCameraId = chosen
-            if (chosen == null) {
-                torchAvailable = false
-                return
-            }
-            val cb = object : CameraManager.TorchCallback() {
-                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                    if (cameraId != backFlashCameraId) return
-                    val changed = torchOn != enabled || !torchAvailable
-                    torchOn = enabled
-                    torchAvailable = true
-                    if (changed) Gen.post(onStateChanged)
-                }
-
-                override fun onTorchModeUnavailable(cameraId: String) {
-                    if (cameraId != backFlashCameraId) return
-                    val changed = torchAvailable || torchOn
-                    torchAvailable = false
-                    torchOn = false
-                    if (changed) Gen.post(onStateChanged)
-                }
-            }
-            torchCb = cb
-            Gen.torchCallback(cm, cb, handler)
         }.onFailure {
+            Xp.w(tag + "torch worker failed: $it")
+        }
+    }
+
+    /** Main thread: the camera worker answered; wire the torch callback up if still wanted. */
+    private fun finishRegisterTorch(gen: Int, cm: CameraManager, chosen: String?) {
+        if (!registered || gen != torchGeneration) return
+        cameraManager = cm
+        backFlashCameraId = chosen
+        if (chosen == null) {
+            torchAvailable = false
+            Gen.post(onStateChanged)
+            return
+        }
+        val cb = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (cameraId != backFlashCameraId) return
+                val changed = torchOn != enabled || !torchAvailable
+                torchOn = enabled
+                torchAvailable = true
+                if (changed) Gen.post(onStateChanged)
+            }
+
+            override fun onTorchModeUnavailable(cameraId: String) {
+                if (cameraId != backFlashCameraId) return
+                val changed = torchAvailable || torchOn
+                torchAvailable = false
+                torchOn = false
+                if (changed) Gen.post(onStateChanged)
+            }
+        }
+        torchCb = cb
+        runCatching { Gen.torchCallback(cm, cb, handler) }.onFailure {
+            torchCb = null
             Xp.w(tag + "torch monitor failed: $it")
         }
     }
