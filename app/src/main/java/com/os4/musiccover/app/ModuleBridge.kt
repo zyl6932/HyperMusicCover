@@ -254,6 +254,8 @@ object ModuleBridge {
         val shade: Map<String, Int> = emptyMap(),
         val miniConfig: String = MiniPlayerConfig.defaultJson(),
         val miniConfigSchema: Int = 0,
+        val quickToolsConfig: String = "",
+        val quickToolsConfigSchema: Int = 0,
         /** The lock screen's torch and camera, in px; see MiniPlayerRuntime.shortcutGeometry. */
         val miniShortcuts: FloatArray? = null,
         val geometry: Geometry = Geometry(),
@@ -741,6 +743,9 @@ object ModuleBridge {
     fun setMiniConfig(context: Context, json: String) =
         send(context, "minicfg") { putExtra("json", MiniPlayerConfig.normalizedJson(json)) }
 
+    fun setQuickToolsConfig(context: Context, json: String) =
+        send(context, "quicktoolscfg") { putExtra("json", json) }
+
     fun setShade(context: Context, key: String, value: Int) =
         send(context, "shadecfg") {
             putExtra("key", key)
@@ -757,8 +762,10 @@ object ModuleBridge {
         // A page can resume while its last config broadcast is still being delivered. Its first
         // query may run ahead of that broadcast; do not paint the older settings over the ones
         // the user just changed. Re-read after the outstanding write has settled.
-        val miniInFlight = { inFlight.any { it.startsWith("minicfg|") } ||
-            queued.keys.any { it.startsWith("minicfg|") } }
+        val miniInFlight = {
+            inFlight.any { it.startsWith("minicfg|") || it.startsWith("quicktoolscfg|") } ||
+                queued.keys.any { it.startsWith("minicfg|") || it.startsWith("quicktoolscfg|") }
+        }
         val wasSendingMini = miniInFlight()
         if (wasSendingMini) {
             kotlinx.coroutines.withTimeoutOrNull(OP_TIMEOUT_MS + 500L) {
@@ -1208,6 +1215,8 @@ object ModuleBridge {
                 .associate { it.removePrefix("shade_") to b.getInt(it, 0) },
             miniConfig = MiniPlayerConfig.normalizedJson(b.getString("minicfg")),
             miniConfigSchema = b.getInt("minicfgschema", 0),
+            quickToolsConfig = b.getString("quicktoolscfg").orEmpty(),
+            quickToolsConfigSchema = b.getInt("quicktoolscfgschema", 0),
             miniShortcuts = b.getFloatArray("minishortcuts")?.takeIf { it.size == 9 },
             geometry = Geometry(
                 screenW = b.getInt("sw", 0),

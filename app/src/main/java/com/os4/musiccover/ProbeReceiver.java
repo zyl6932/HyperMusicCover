@@ -39,6 +39,8 @@ import com.os4.musiccover.transit.AmapTransitScene;
 import com.os4.musiccover.pickup.PickupCloud;
 import com.os4.musiccover.pickup.PickupCodeIsland;
 import com.os4.musiccover.pickup.PickupPark;
+import com.os4.musiccover.quicktools.QuickToolsConfig;
+import com.os4.musiccover.quicktools.QuickToolsRuntime;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
@@ -110,7 +112,7 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
         // was sent with. This is how the app tells the two apart and sends it again once
         // there is someone here. Config writes are the exception to acknowledging a
         // failed op: the app must retain them for retry if durable storage failed.
-        if (!async && isOrderedBroadcast() && (!failed || !"minicfg".equals(op)))
+        if (!async && isOrderedBroadcast() && (!failed || (!"minicfg".equals(op) && !"quicktoolscfg".equals(op))))
             setResultCode(Main.OP_ACK);
     }
 
@@ -159,6 +161,8 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
         } else if ("minicfg".equals(op)) {
             MiniPlayerRuntime.applyConfig(c, i.getStringExtra("json"));
             ModuleState.saveState();
+        } else if ("quicktoolscfg".equals(op)) {
+            QuickToolsRuntime.applyConfig(c, i.getStringExtra("json"));
         } else if (Settings.dispatch(c, i, op)) {
             settingAnswer(c, i, op);
         } else {
@@ -249,6 +253,8 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
         out.putBoolean("cover", Main.sCoverMode);
         out.putString("minicfg", MiniPlayerRuntime.configJson(c));
         out.putInt("minicfgschema", MiniPlayerConfig.SCHEMA_VERSION);
+        out.putString("quicktoolscfg", QuickToolsRuntime.configJson(c));
+        out.putInt("quicktoolscfgschema", QuickToolsConfig.SCHEMA_VERSION);
         float[] shortcuts = MiniPlayerRuntime.shortcutGeometry();
         if (shortcuts != null) out.putFloatArray("minishortcuts", shortcuts);
         // The whole shade settings page, generated from the one key list so a new
@@ -902,6 +908,8 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
             }
         } else if ("numstate".equals(op)) {
             setResultData(NumStateProbe.run(c, i));
+        } else if ("quicktools".equals(op)) {
+            setResultData(QuickToolsRuntime.probe(c, i));
         } else if ("keepawake".equals(op)) {
             // --ez on true|false: the lock screen held lit for a test run.
             setResultData(Main.keepAwake(i.getBooleanExtra("on", true)));

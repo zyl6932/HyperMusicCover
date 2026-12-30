@@ -567,6 +567,14 @@ public final class LockTaps {
                         if (ImmersiveHost.routeTouch(ev)) return Boolean.TRUE;
                     } catch (Throwable ignored) {
                     }
+                    // HarmonyOS-style bottom-left QuickTools: handled before the mini player so
+                    // dragging out of the anchor expands the arc without feeding double-tap-to-sleep.
+                    try {
+                        if (com.os4.musiccover.quicktools.QuickToolsRuntime.routeTouch(ev)) {
+                            return Boolean.TRUE;
+                        }
+                    } catch (Throwable ignored) {
+                    }
                     // The one case this hook does more than watch. Returning true without
                     // proceeding takes the gesture out of the dispatch entirely, which is the
                     // only way the artwork can mean something other than "open the player".

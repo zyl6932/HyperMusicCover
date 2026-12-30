@@ -19,6 +19,7 @@ import com.os4.musiccover.MainScreen
 import com.os4.musiccover.app.AppPicker
 import com.os4.musiccover.app.FpQuickPage
 import com.os4.musiccover.app.MiniPlayerPage
+import com.os4.musiccover.app.QuickToolsPage
 import com.os4.musiccover.app.ShortcutPicker
 import com.os4.musiccover.app.TransitPage
 import com.os4.musiccover.ui.screen.about.AboutPageContent
@@ -102,9 +103,10 @@ internal fun AppNavHost(
 
     fun resumeKey(route: Route): Int = resumeCounts[route] ?: 0
 
-    // What the fingerprint pickers answered. The route stack carries the choice back to FpQuick,
-    // which adds it to the slot it was opening; the picker routes themselves are transient.
+    // What the fingerprint / quick-tools pickers answered. Each route stack carries the choice
+    // back to the page that opened it; the picker routes themselves are transient.
     var pickedEntry by remember { mutableStateOf<JSONObject?>(null) }
+    var quickToolsPickedEntry by remember { mutableStateOf<JSONObject?>(null) }
 
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val swipeDismiss = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight
@@ -227,9 +229,20 @@ internal fun AppNavHost(
                 blur = isBlurEnabled,
                 refreshKey = settingsEpoch + resumeKey(Route.FpQuick),
                 onBack = { pop() },
-                onPickApp = { forShortcut -> push(Route.FpAppPick(forShortcut)) },
+                onPickApp = { forShortcut -> push(Route.FpAppPick(forShortcut, target = "fp")) },
                 pickedEntry = pickedEntry,
                 onPickedEntry = { pickedEntry = null },
+            )
+        }
+
+        entry<Route.QuickTools>(swipeDismiss = swipeDismiss) {
+            QuickToolsPage(
+                blur = isBlurEnabled,
+                refreshKey = settingsEpoch + resumeKey(Route.QuickTools),
+                onBack = { pop() },
+                onPickApp = { forShortcut -> push(Route.FpAppPick(forShortcut, target = "qt")) },
+                pickedEntry = quickToolsPickedEntry,
+                onPickedEntry = { quickToolsPickedEntry = null },
             )
         }
 
@@ -240,12 +253,13 @@ internal fun AppNavHost(
                 onBack = { pop() },
             ) { app ->
                 if (route.forShortcut) {
-                    push(Route.FpShortcutPick(app.pkg, app.label))
+                    push(Route.FpShortcutPick(app.pkg, app.label, target = route.target))
                 } else {
-                    pickedEntry = JSONObject()
+                    val entry = JSONObject()
                         .put("t", "app")
                         .put("pkg", app.pkg)
                         .put("label", app.label)
+                    if (route.target == "qt") quickToolsPickedEntry = entry else pickedEntry = entry
                     pop()
                 }
             }
@@ -257,13 +271,19 @@ internal fun AppNavHost(
                 pkg = route.pkg,
                 onBack = { pop() },
             ) { shortcut ->
-                pickedEntry = JSONObject()
+                val entry = JSONObject()
                     .put("t", "shortcut")
                     .put("pkg", route.pkg)
                     .put("id", shortcut.id)
                     .put("label", shortcut.label)
                     .put("app", route.label)
-                popTo(Route.FpQuick)
+                if (route.target == "qt") {
+                    quickToolsPickedEntry = entry
+                    popTo(Route.QuickTools)
+                } else {
+                    pickedEntry = entry
+                    popTo(Route.FpQuick)
+                }
             }
         }
     }
@@ -295,8 +315,9 @@ private fun encodeRoute(route: NavKey): String = when (route) {
     Route.MiniPlayer -> "miniPlayer"
     Route.Transit -> "transit"
     Route.FpQuick -> "fpQuick"
-    is Route.FpAppPick -> "fpApp/${route.forShortcut}"
-    is Route.FpShortcutPick -> "fpShortcut/${Uri.encode(route.pkg)}/${Uri.encode(route.label)}"
+    Route.QuickTools -> "quickTools"
+    is Route.FpAppPick -> "fpApp/${route.forShortcut}/${route.target}"
+    is Route.FpShortcutPick -> "fpShortcut/${Uri.encode(route.pkg)}/${Uri.encode(route.label)}/${route.target}"
     else -> "main"
 }
 
@@ -316,10 +337,15 @@ private fun decodeRoute(encoded: String): Route? {
         "miniPlayer" -> Route.MiniPlayer
         "transit" -> Route.Transit
         "fpQuick" -> Route.FpQuick
-        "fpApp" -> Route.FpAppPick(parts.getOrNull(1)?.toBoolean() ?: false)
+        "quickTools" -> Route.QuickTools
+        "fpApp" -> Route.FpAppPick(
+            parts.getOrNull(1)?.toBoolean() ?: false,
+            parts.getOrNull(2).takeIf { it == "qt" } ?: "fp",
+        )
         "fpShortcut" -> Route.FpShortcutPick(
             Uri.decode(parts.getOrNull(1).orEmpty()),
             Uri.decode(parts.getOrNull(2).orEmpty()),
+            parts.getOrNull(3).takeIf { it == "qt" } ?: "fp",
         )
         else -> null
     }

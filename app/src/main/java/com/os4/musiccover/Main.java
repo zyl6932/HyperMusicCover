@@ -53,6 +53,7 @@ import com.os4.musiccover.transit.AmapTransitScene;
 import com.os4.musiccover.transit.RideCodeExit;
 import com.os4.musiccover.pickup.PickupCloud;
 import com.os4.musiccover.pickup.PickupCodeIsland;
+import com.os4.musiccover.quicktools.QuickToolsRuntime;
 import com.os4.musiccover.pickup.PickupPark;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
@@ -784,6 +785,8 @@ public class Main extends XposedModule {
                 Feature.of("feature:pass_blur_scale", false, c -> PassBlurScaleFix.install()),
                 // The mini player hangs off the shortcut row, not the clock container.
                 Feature.of("feature:mini_player", false, c -> MiniPlayerRuntime.install(c.host)),
+                // HarmonyOS-style bottom-left QuickTools radial menu.
+                Feature.of("feature:quick_tools", false, c -> QuickToolsRuntime.install(c.host)),
                 // The clock's colour extraction once it is still, not on every step.
                 Feature.of("feature:palette_throttle", false,
                         c -> PaletteThrottle.INSTANCE.install(c.host)),
@@ -3795,7 +3798,7 @@ public class Main extends XposedModule {
      * Falling back to false when the tree cannot be resolved keeps the tap working on a build
      * that renamed these views, rather than silently switching the whole feature off.
      */
-    static boolean controlCenterUp() {
+    public static boolean controlCenterUp() {
         View cc = findSysuiView("control_center_container");
         if (!(cc instanceof ViewGroup)) return false;
         View content = findByName(cc, "content_container");
