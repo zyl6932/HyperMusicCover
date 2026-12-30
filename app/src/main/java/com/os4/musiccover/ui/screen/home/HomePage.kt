@@ -516,6 +516,13 @@ fun HomePageView(
                         onClick = { onNavigate(Route.FpQuick) },
                     )
                 }
+                AppCard(modifier = Modifier.nextCard()) {
+                    ArrowPreference(
+                        title = stringResource(R.string.features_quicktools_title),
+                        summary = stringResource(R.string.features_quicktools_summary),
+                        onClick = { onNavigate(Route.QuickTools) },
+                    )
+                }
             }
         }
     }
@@ -767,6 +774,7 @@ private fun featureName(id: String): String {
         "wallpaper_black" -> R.string.feature_wallpaper_black
         "fingerprint" -> R.string.feature_fingerprint
         "fingerprint_quick" -> R.string.feature_fingerprint_quick
+        "quick_tools" -> R.string.feature_quick_tools
         "keyguard_wallpaper_manager" -> R.string.feature_keyguard_wallpaper_manager
         "media_card" -> R.string.feature_media_card
         "lock_taps" -> R.string.feature_lock_taps

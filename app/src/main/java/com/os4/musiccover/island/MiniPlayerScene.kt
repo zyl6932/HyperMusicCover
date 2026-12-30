@@ -4,6 +4,7 @@ package com.os4.musiccover.island
 
 import com.os4.musiccover.Main
 import com.os4.musiccover.Xp
+import com.os4.musiccover.quicktools.QuickToolsRuntime
 /**
  * The editor reuses the keyguard window, and the control centre is drawn over it. Their explicit
  * SystemUI states decide whether the lock screen the mini player belongs to is actually what is
@@ -90,12 +91,14 @@ internal object MiniPlayerScene {
     private fun setEditorActive(active: Boolean) {
         if (editorActive == active) return
         editorActive = active
+        QuickToolsRuntime.onSceneChanged(aodActive, editorActive, controlCenterActive, keyguardGoingAway)
         MiniPlayerRuntime.refresh()
     }
 
     private fun setControlCenterActive(active: Boolean) {
         if (controlCenterActive == active) return
         controlCenterActive = active
+        QuickToolsRuntime.onSceneChanged(aodActive, editorActive, controlCenterActive, keyguardGoingAway)
         MiniPlayerRuntime.refresh()
     }
 
@@ -110,6 +113,7 @@ internal object MiniPlayerScene {
         if (aodActive == active && fullScreenAod == fullScreen && !keyguardExitReset) return
         fullScreenAod = fullScreen
         aodActive = active
+        QuickToolsRuntime.onSceneChanged(aodActive, editorActive, controlCenterActive, keyguardGoingAway)
         DateStatus.onAodChanged()
         if (!active) MiniPlayerRuntime.aodEnded()
         MiniPlayerRuntime.refresh()
@@ -122,6 +126,7 @@ internal object MiniPlayerScene {
         }
         keyguardGoingAway = goingAway
         keyguardGoingAwayAt = if (goingAway) android.os.SystemClock.uptimeMillis() else 0L
+        QuickToolsRuntime.onSceneChanged(aodActive, editorActive, controlCenterActive, keyguardGoingAway)
         if (goingAway) MiniPlayerRuntime.forgetRestoreScene()
         MiniPlayerRuntime.refresh()
     }
@@ -139,6 +144,7 @@ internal object MiniPlayerScene {
         if (!leftScreen && !cancelledOnLock) return
         keyguardGoingAway = false
         keyguardGoingAwayAt = 0L
+        QuickToolsRuntime.onSceneChanged(aodActive, editorActive, controlCenterActive, keyguardGoingAway)
         if (cancelledOnLock) {
             Xp.log("MCMini: cleared stale keyguardGoingAway while locked")
         }

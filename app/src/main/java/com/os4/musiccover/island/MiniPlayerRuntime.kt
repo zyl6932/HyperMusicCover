@@ -647,6 +647,7 @@ object MiniPlayerRuntime {
         materialGeneration++
         synchronized(bumpCounts) { bumpCounts[cause]++ }
         lastBump = cause
+        com.os4.musiccover.quicktools.QuickToolsRuntime.onGlassMaterialChanged(materialGeneration)
     }
 
     /** One dressing of [view]: counted against the view it lies in (a disc, the pill), with what last bumped the generation. */
@@ -708,6 +709,17 @@ object MiniPlayerRuntime {
 
     /** A recipe arriving for what the islands wear now dresses them again; any other is only kept. */
     private fun installMaterial(classLoader: ClassLoader) {
+        com.os4.musiccover.quicktools.QuickToolsRuntime.registerGlassDresser(
+            generationProvider = { materialGeneration },
+            dresser = { target ->
+                val cl = loader ?: target.context.classLoader
+                material(target, cl, notificationStyle = true)
+            },
+            inkProvider = {
+                val ctx = Main.sAppCtx ?: return@registerGlassDresser null
+                runCatching { IslandMaterial.ink(ctx)[1] }.getOrNull()
+            },
+        )
         IslandMaterial.install(classLoader) { key ->
             if (IslandMaterial.wouldWear(key)) {
                 bumpGeneration(BUMP_RECIPE)

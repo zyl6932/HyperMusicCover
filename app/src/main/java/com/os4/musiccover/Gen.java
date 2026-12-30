@@ -301,6 +301,7 @@ public final class Gen {
         INSTALL_KEPT.addAll(sessionCallbacks);
         INSTALL_KEPT.addAll(activeSessions);
         INSTALL_KEPT.addAll(cameraCallbacks);
+        INSTALL_KEPT.addAll(torchCallbacks);
         INSTALL_KEPT.addAll(networkCallbacks);
         INSTALL_KEPT.addAll(sensorListeners);
         INSTALL_KEPT.addAll(preDraws);
@@ -467,6 +468,15 @@ public final class Gen {
             }
         }
         retain(dryRun, cameraCallbacks);
+
+        for (TorchReg t : torchCallbacks) {
+            if (kept(dryRun, t)) continue;
+            try {
+                t.manager.unregisterTorchCallback(t.callback);
+            } catch (Throwable ignored) {
+            }
+        }
+        retain(dryRun, torchCallbacks);
 
         for (NetworkReg n : networkCallbacks) {
             if (kept(dryRun, n)) continue;
@@ -639,6 +649,7 @@ public final class Gen {
     private static final List<SessionReg> sessionCallbacks = new CopyOnWriteArrayList<>();
     private static final List<ActiveSessionsReg> activeSessions = new CopyOnWriteArrayList<>();
     private static final List<CameraReg> cameraCallbacks = new CopyOnWriteArrayList<>();
+    private static final List<TorchReg> torchCallbacks = new CopyOnWriteArrayList<>();
     private static final List<NetworkReg> networkCallbacks = new CopyOnWriteArrayList<>();
     private static final List<SensorReg> sensorListeners = new CopyOnWriteArrayList<>();
     private static final List<TreeReg> treeListeners = new CopyOnWriteArrayList<>();
@@ -766,6 +777,16 @@ public final class Gen {
         final CameraManager.AvailabilityCallback callback;
 
         CameraReg(CameraManager manager, CameraManager.AvailabilityCallback callback) {
+            this.manager = manager;
+            this.callback = callback;
+        }
+    }
+
+    private static final class TorchReg {
+        final CameraManager manager;
+        final CameraManager.TorchCallback callback;
+
+        TorchReg(CameraManager manager, CameraManager.TorchCallback callback) {
             this.manager = manager;
             this.callback = callback;
         }
@@ -1210,6 +1231,11 @@ public final class Gen {
         return sticky;
     }
 
+    public static void unreceiver(Context c, BroadcastReceiver r) {
+        c.unregisterReceiver(r);
+        receivers.removeIf(reg -> reg.context == c && reg.receiver == r);
+    }
+
     public static void observer(ContentResolver cr, Uri uri, boolean descendants, ContentObserver o) {
         if (refused("an observer")) return;
         cr.registerContentObserver(uri, descendants, o);
@@ -1267,6 +1293,18 @@ public final class Gen {
     public static void uncameraCallback(CameraManager m, CameraManager.AvailabilityCallback cb) {
         m.unregisterAvailabilityCallback(cb);
         cameraCallbacks.removeIf(r -> r.manager == m && r.callback == cb);
+    }
+
+    /** Torch state changes (HarmonyOS-style lock screen QuickTools). */
+    public static void torchCallback(CameraManager m, CameraManager.TorchCallback cb, Handler h) {
+        if (refused("a torch callback")) return;
+        m.registerTorchCallback(cb, h);
+        torchCallbacks.add(new TorchReg(m, cb));
+    }
+
+    public static void untorchCallback(CameraManager m, CameraManager.TorchCallback cb) {
+        m.unregisterTorchCallback(cb);
+        torchCallbacks.removeIf(r -> r.manager == m && r.callback == cb);
     }
 
     /**
@@ -1430,6 +1468,11 @@ public final class Gen {
         ownViews.add(new OwnedView(parent, v));
     }
 
+    /** The caller has already taken its view out; drop the ledger entry so it is not kept alive. */
+    public static void unownView(View v) {
+        ownViews.removeIf(o -> o.view == v);
+    }
+
     public static void ownWindow(WindowManager manager, View v) {
         if (refused("a window")) {
             try {
@@ -1488,6 +1531,7 @@ public final class Gen {
                 + " sessionCallbacks=" + sessionCallbacks.size()
                 + " activeSessions=" + activeSessions.size()
                 + " cameraCallbacks=" + cameraCallbacks.size()
+                + " torchCallbacks=" + torchCallbacks.size()
                 + " networkCallbacks=" + networkCallbacks.size()
                 + " sensorListeners=" + sensorListeners.size()
                 + " treeListeners=" + treeListeners.size()

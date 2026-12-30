@@ -27,6 +27,7 @@ import com.os4.musiccover.lyrics.LockLyrics;
 import com.os4.musiccover.lyrics.LyriconSource;
 import com.os4.musiccover.lyrics.SuperLyricSource;
 import com.os4.musiccover.pickup.PickupIsland;
+import com.os4.musiccover.quicktools.QuickToolsRuntime;
 import com.os4.musiccover.shade.ShadeLayer;
 
 import java.util.ArrayList;
@@ -138,6 +139,7 @@ public final class SystemUiRetire {
         group(warnings, "depth", SystemUiRetire::retireDepth);
         group(warnings, "media card", SystemUiRetire::retireMediaCard);
         group(warnings, "islands", SystemUiRetire::retireIslands);
+        group(warnings, "quicktools", QuickToolsRuntime::retire);
         group(warnings, "shade", SystemUiRetire::retireShade);
         group(warnings, "immersive", SystemUiRetire::retireImmersive);
         group(warnings, "sessions", Main::retireSessions);

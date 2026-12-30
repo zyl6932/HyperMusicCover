@@ -63,6 +63,20 @@ public final class Fingerprint {
 
     public static int sFodFramesReplayed;
 
+    /** Temporary keyguard-only hide requested by overlays (e.g. QuickTools expanded panel). */
+    private static volatile boolean sForceHide;
+
+    private static boolean shouldHide() {
+        return Settings.HIDE_FP.on() || sForceHide;
+    }
+
+    /** Temporarily hides or restores the lock screen fingerprint print and pulsing ring. */
+    public static void setTemporaryHide(boolean hide) {
+        if (sForceHide == hide) return;
+        sForceHide = hide;
+        applyHideFp();
+    }
+
     /** resId -> is this one of the ring's frames, so the name lookup happens once per drawable. */
     private static final java.util.concurrent.ConcurrentHashMap<Integer, Boolean> sFodRing =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -215,7 +229,7 @@ public final class Fingerprint {
      */
     public static void applyHideFp() {
         adoptFodIcons();
-        if (!Settings.HIDE_FP.on()) {
+        if (!shouldHide()) {
             sFodFrames.restore((animation, resource) -> {
                 try {
                     if (!fodForKeyguard(fodViewOf(animation))) return;
@@ -255,6 +269,7 @@ public final class Fingerprint {
      * generation; what has to end here is this generation's drawing.
      */
     public static void retire() {
+        sForceHide = false;
         sFodFrames.restore((animation, resource) -> {
             try {
                 if (!fodForKeyguard(fodViewOf(animation))) return;
@@ -366,7 +381,7 @@ public final class Fingerprint {
                 Object[] args = chain.getArgs().toArray();
                 // draw(int resId) is the frame. Any other overload is not ours to touch, which
                 // the argument check below says without having to name the signature.
-                if (Settings.HIDE_FP.on() && args.length == 1 && args[0] instanceof Integer
+                if (shouldHide() && args.length == 1 && args[0] instanceof Integer
                         && isFodRing((Integer) args[0])
                         && fodForKeyguard(fodViewOf(chain.getThisObject()))) {
                     // Substituting the drawable rather than skipping the draw: the animation
@@ -405,7 +420,7 @@ public final class Fingerprint {
             for (String name : new String[] {"onDraw", "draw"}) {
                 try {
                     Xp.hookAll("sysui.fp.icon_paint." + Xp.slug(name), iconCls, name, chain -> {
-                        if (Settings.HIDE_FP.on() && fodForKeyguard(chain.getThisObject())) return null;
+                        if (shouldHide() && fodForKeyguard(chain.getThisObject())) return null;
                         return chain.proceed();
                     });
                     break;
@@ -431,7 +446,7 @@ public final class Fingerprint {
                     Xp.hookAll("sysui.fp.print_paint." + Xp.slug(name), animView, name, chain -> {
                         // Painting nothing, rather than dimming: the alpha on this view is the
                         // OEM's to animate, and a frame it never paints cannot be animated back.
-                        if (Settings.HIDE_FP.on() && fodForKeyguard(chain.getThisObject())) return null;
+                        if (shouldHide() && fodForKeyguard(chain.getThisObject())) return null;
                         return chain.proceed();
                     });
                     hooked++;
