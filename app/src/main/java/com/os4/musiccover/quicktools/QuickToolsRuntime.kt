@@ -348,7 +348,8 @@ object QuickToolsRuntime {
     /**
      * Called each frame by ShortcutDiscs inside its own PreDraw when side 0 glass disc is laid out.
      * Immediately updates anchorView in the same PreDraw pass for zero-frame lag through AOD shrink
-     * and island squeeze.
+     * and island squeeze. [cx]/[cy]/[zoom]/[fade] are in the disc parent's space, which is
+     * keyguard_root_view where the anchor also lives (see ShortcutDiscs.discParent).
      */
     @JvmStatic fun onLeftDiscFrame(
         visible: Boolean,

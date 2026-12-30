@@ -507,12 +507,22 @@ internal class ShortcutDiscs(
      * the picture (#18, measured: the disc's pixels over the subject equal the subject's). Right
      * before the buttons' own branch in keyguard_root_view it is over the subject and under the
      * icon, and otherwise stacked exactly as the buttons are, the shade's blur included.
+     *
+     * Found by walking up from the button, not read from followRoot: that is only written by
+     * StackHost.findRow, which runs once the island pill has been visible. Until the island has
+     * ever appeared the discs fell back to the window root, under the whole keyguard root, while
+     * QuickTools' ring sits inside keyguard_root_view - two layers - and the coordinates and zoom
+     * handed to it were in the host's space instead of keyguard_root_view's, so the two parted
+     * in the AOD zoom.
      */
     fun discParent(): ViewGroup {
-        val root = views.followRoot?.get() as? ViewGroup ?: return views.host
         var v: View? = views.left
         while (v != null && v !== views.host) {
-            if (v === root) return root
+            if (v is ViewGroup && runCatching {
+                    v.resources.getResourceEntryName(v.id)
+                }.getOrNull() == "keyguard_root_view") {
+                return v
+            }
             v = v.parent as? View
         }
         return views.host
