@@ -41,6 +41,10 @@ object QuickToolsRuntime {
 
     private const val TAG = "[MCQuickTools] "
     private const val SYSUI_PKG = "com.android.systemui"
+    /** A touch down retries a failed attach at most this often, not on every tap. */
+    private const val ATTACH_RETRY_INTERVAL_MS = 1000L
+    /** A detached shortcut button asks for a rebind at most this often while the window draws. */
+    private const val REBIND_INTERVAL_MS = 500L
 
     @Volatile private var loader: ClassLoader? = null
     @Volatile private var prefs: SharedPreferences? = null
@@ -93,6 +97,8 @@ object QuickToolsRuntime {
     private var gestureStartedOnAnchor = false
     private var longPressTask: Runnable? = null
     private var rebindTask: Runnable? = null
+    private var lastAttachRetryAt = 0L
+    private var lastRebindAt = 0L
     private var sceneGoingAwayAt = 0L
 
     private val scratchMatrix = Matrix()
@@ -249,6 +255,10 @@ object QuickToolsRuntime {
             cancelLongPress()
             stateMachine.abort(immediate = true)
             Fingerprint.setTemporaryHide(false)
+            // The torch is persistent: the anchor that turns it off is about to go away, so a
+            // light left on would stay on (and keep burning the LED) with nothing to turn it off.
+            // Only on an explicit disable: detachViews() on a button rebuild keeps it lit.
+            actions?.setTorchOff()
             detachViews()
             return
         }
@@ -385,15 +395,25 @@ object QuickToolsRuntime {
     @JvmStatic fun routeTouch(ev: MotionEvent): Boolean {
         if (!settings.enabled) return false
         val action = ev.actionMasked
+        // Only a DOWN can begin a QuickTools gesture. The rest of a gesture we do not own has
+        // nothing to do here: the window-wide gating below used to run on every MOVE of every
+        // swipe (unlock drag, notification pull, control-centre drag).
+        if (action != MotionEvent.ACTION_DOWN && !gestureOwnsTouch) return false
         if (action == MotionEvent.ACTION_DOWN) {
             if (anchorView?.isAttachedToWindow != true ||
                 overlayView?.isAttachedToWindow != true ||
                 leftRef?.get()?.isAttachedToWindow != true
             ) {
-                val candidateHost = hostRef?.get()?.takeIf { it.isAttachedToWindow }
-                    ?: (Main.sContainer?.rootView as? ViewGroup)?.takeIf { it.isAttachedToWindow }
-                if (candidateHost != null) {
-                    runCatching { attach(candidateHost, shortcutControllerRef?.get()) }
+                // Retry a failed attach at most once a second; every DOWN anywhere on the shade
+                // used to pay for the prefs read and the shortcut lookup.
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastAttachRetryAt >= ATTACH_RETRY_INTERVAL_MS) {
+                    lastAttachRetryAt = now
+                    val candidateHost = hostRef?.get()?.takeIf { it.isAttachedToWindow }
+                        ?: (Main.sContainer?.rootView as? ViewGroup)?.takeIf { it.isAttachedToWindow }
+                    if (candidateHost != null) {
+                        runCatching { attach(candidateHost, shortcutControllerRef?.get()) }
+                    }
                 }
             }
             hideNativeGlyph(leftImageRef?.get())
@@ -402,6 +422,22 @@ object QuickToolsRuntime {
         val ov = overlayView ?: return false
         if (!av.isAttachedToWindow || !ov.isAttachedToWindow) return false
 
+        val density = av.resources.displayMetrics.density
+        val panelActive = stateMachine.isOpen || stateMachine.mode == QuickToolsStateMachine.Mode.PRESSED
+        var downHot = false
+        if (action == MotionEvent.ACTION_DOWN) {
+            val rx = ev.rawX
+            val ry = ev.rawY
+            // Decide whether this touch could be ours before paying for the gating lookups: a
+            // DOWN away from the anchor with nothing open is somebody else's.
+            downHot = stateMachine.isOpen || isInAnchorHotZone(rx, ry, density)
+            if (!downHot) {
+                gestureOwnsTouch = false
+                gestureStartedOnAnchor = false
+                return false
+            }
+        }
+
         val now = android.os.SystemClock.uptimeMillis()
         val screenInteractive = Main.screenOn()
         if (sceneGoingAway && screenInteractive && sceneGoingAwayAt != 0L && now - sceneGoingAwayAt > 800L) {
@@ -409,20 +445,24 @@ object QuickToolsRuntime {
             sceneGoingAwayAt = 0L
         }
         val effectivelyDozing = sceneAod && !screenInteractive
+        // LockTaps has already looked the control centre and the charging animation up for this
+        // gesture's DOWN and left the answers in these flags. Asking controlCenterUp() and
+        // chargeAnimUp() here again ran two whole-window searches on every touch event, and the
+        // mini player's own note records that doing that per frame cost dropped frames.
         val blocked = effectivelyDozing || sceneEditor || sceneControlCenter || sceneGoingAway ||
-            Main.bouncerShown() || Main.controlCenterUp() || ChargeAnim.chargeAnimUp()
+            Main.bouncerShown() || Main.sGestureOnCentre || ChargeAnim.sGestureOnCharge
         if (blocked) {
-            if (stateMachine.isOpen || stateMachine.mode == QuickToolsStateMachine.Mode.PRESSED) {
+            if (panelActive) {
                 cancelLongPress()
                 stateMachine.abort(immediate = true)
             }
             Fingerprint.setTemporaryHide(false)
             gestureOwnsTouch = false
+            gestureStartedOnAnchor = false
             activePointerId = MotionEvent.INVALID_POINTER_ID
             return false
         }
 
-        val density = av.resources.displayMetrics.density
         val slopDp = min(ViewConfiguration.get(av.context).scaledTouchSlop / density, 8f)
         val isRtl = av.layoutDirection == View.LAYOUT_DIRECTION_RTL
 
@@ -438,7 +478,7 @@ object QuickToolsRuntime {
                     stateMachine.onOpenDown(child)
                     return true
                 }
-                if (isInAnchorHotZone(rx, ry, density)) {
+                if (downHot) {
                     gestureOwnsTouch = true
                     gestureStartedOnAnchor = true
                     stateMachine.onAnchorDown(rx / density, ry / density)
@@ -580,7 +620,14 @@ object QuickToolsRuntime {
     }
 
     private fun scheduleDebouncedRebind() {
-        rebindTask?.let { Gen.removeCallbacks(it) }
+        // Called from onPreDrawSync whenever the shortcut button is detached. Re-posting on every
+        // frame both churned a Runnable/Message per frame and kept resetting the 120ms timer, so
+        // a window that kept drawing never got its rebind. One pending task, and at most one
+        // attempt per REBIND_INTERVAL_MS, like MiniPlayerRuntime.onShortcutsDetached.
+        if (rebindTask != null) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastRebindAt < REBIND_INTERVAL_MS) return
+        lastRebindAt = now
         val task = Runnable {
             rebindTask = null
             hostRef?.get()?.let { h ->
@@ -605,7 +652,9 @@ object QuickToolsRuntime {
 
     private fun attach(root: View, controller: Any?) {
         val ctx = root.context
-        settings = QuickToolsConfig.parse(QuickToolsConfig.fromPreferences(getPrefs(ctx)))
+        // One parse: parse() already defaults anything missing or malformed, so the
+        // parse -> toJson -> parse round trip through fromPreferences() bought nothing.
+        settings = QuickToolsConfig.parse(getPrefs(ctx).getString(QuickToolsConfig.PREFS_KEY, null))
         stateMachine.slotCount = settings.slots.size
         if (!settings.enabled) {
             detachViews()
@@ -698,6 +747,7 @@ object QuickToolsRuntime {
 
         syncAnchorEnvironment()
         syncVisualState()
+        lastRebindAt = 0L
         Xp.log(TAG + "attached host=${host.javaClass.simpleName} kgRoot=${kgRoot.javaClass.simpleName} slot=$slotIndex")
     }
 
@@ -1080,12 +1130,14 @@ object QuickToolsRuntime {
         val left = leftRef?.get()
         val dl = detachListener
         if (left != null && dl != null) {
-            runCatching { left.removeOnAttachStateChangeListener(dl) }
+            // Through Gen: removeOnAttachStateChangeListener alone left the AttachReg (and its
+            // strong reference to the old button row) in Gen's ledger until the next retire.
+            runCatching { Gen.unattachState(left, dl) }
         }
         detachListener = null
         val hl = hostDetachListener
         if (host != null && hl != null) {
-            runCatching { host.removeOnAttachStateChangeListener(hl) }
+            runCatching { Gen.unattachState(host, hl) }
         }
         hostDetachListener = null
 
@@ -1123,6 +1175,20 @@ object QuickToolsRuntime {
         }
     }
 
+    /**
+     * Screen went off. The finger is gone and, with the AOD off or the doze hook missing, so is
+     * the doze scene signal: close here instead of leaving the panel, its blur, the 0.9 scale and
+     * the hidden fingerprint through the wake until the first touch.
+     */
+    @JvmStatic fun onScreenOff() {
+        cancelLongPress()
+        stateMachine.abort(immediate = true)
+        Fingerprint.setTemporaryHide(false)
+        gestureOwnsTouch = false
+        gestureStartedOnAnchor = false
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+    }
+
     /** Full retirement cleanup restoring all OEM state and releasing resources. */
     @JvmStatic fun retire() {
         cancelLongPress()
@@ -1132,6 +1198,9 @@ object QuickToolsRuntime {
         stateMachine.abort(immediate = true)
         anchorOriginFrozen = false
         Fingerprint.setTemporaryHide(false)
+        // As on an explicit disable: the anchor is being taken away, so do not leave the
+        // persistent torch lit behind it.
+        actions?.setTorchOff()
         detachViews()
         actions?.stop()
         actions = null

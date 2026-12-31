@@ -855,7 +855,10 @@ internal class QuickToolsOverlayView(
 
         fun invalidateGlass() {
             dressedGeneration = -1
-            ensureGlassDressed(lastDarkWallpaper)
+            // A closed panel's items are INVISIBLE/GONE. Dressing them anyway only re-enrols them
+            // in MiniPlayerRuntime's dressed views (and replays the recipe at every material
+            // generation bump); setOpen(true) and updateVisuals() dress once they are shown.
+            if (isShown) ensureGlassDressed(lastDarkWallpaper)
         }
 
         fun bindSlot(

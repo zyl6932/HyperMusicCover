@@ -1741,6 +1741,14 @@ public class Main extends XposedModule {
                     Xp.w(TAG + "immersive lifecycle failed: " + t);
                 }
                 if (Intent.ACTION_SCREEN_OFF.equals(a)) CoverMorphLayer.cancel();
+                // The QuickTools panel is held by a finger the screen going off takes away. With
+                // the AOD off (or no doze signal) the finger's cancel and the doze scene change
+                // never arrive, so the panel and its blur would ride through the wake.
+                try {
+                    if (Intent.ACTION_SCREEN_OFF.equals(a)) QuickToolsRuntime.onScreenOff();
+                } catch (Throwable t) {
+                    Xp.w(TAG + "quicktools screen-off failed: " + t);
+                }
                 // Boot can be before the keyguard is built now (bootAtStart). What is above goes
                 // through views that are null until then, and does nothing; what is below gives
                 // back the clock, the depth layer and the card, none of which exists yet - and was

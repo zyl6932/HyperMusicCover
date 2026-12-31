@@ -515,12 +515,29 @@ internal class ShortcutDiscs(
      * handed to it were in the host's space instead of keyguard_root_view's, so the two parted
      * in the AOD zoom.
      */
+    // Resolved once per button and revalidated with a pointer walk. Looking the name up on every
+    // pre-draw - and throwing NotFoundException on the id-less FrameLayout above the button row -
+    // was per-frame work the old followRoot reference check did not do.
+    private var discParentCache: java.lang.ref.WeakReference<ViewGroup>? = null
+    private var discParentCacheFor: java.lang.ref.WeakReference<View>? = null
+
     fun discParent(): ViewGroup {
-        var v: View? = views.left
+        val left = views.left
+        val cached = discParentCache?.get()
+        if (cached != null && discParentCacheFor?.get() === left && cached.isAttachedToWindow) {
+            var v: View? = left
+            while (v != null && v !== views.host) {
+                if (v === cached) return cached
+                v = v.parent as? View
+            }
+        }
+        var v: View? = left
         while (v != null && v !== views.host) {
-            if (v is ViewGroup && runCatching {
+            if (v is ViewGroup && v.id != View.NO_ID && runCatching {
                     v.resources.getResourceEntryName(v.id)
                 }.getOrNull() == "keyguard_root_view") {
+                discParentCache = java.lang.ref.WeakReference(v)
+                discParentCacheFor = java.lang.ref.WeakReference(left)
                 return v
             }
             v = v.parent as? View

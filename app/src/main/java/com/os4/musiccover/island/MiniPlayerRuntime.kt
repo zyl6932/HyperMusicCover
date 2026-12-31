@@ -886,7 +886,9 @@ object MiniPlayerRuntime {
 
     /** One frame of the AOD's colours on one view, as the card's listener puts them on its media_bg. */
     private fun dimView(view: ImageView, args: Array<Any?>) {
-        if (!view.isAttachedToWindow) return
+        // Not shown means not drawn: a GONE view (a closed QuickTools panel's items) stays in
+        // dressedViews forever, and dimming it here only burned reflection calls every AOD frame.
+        if (!view.isAttachedToWindow || !view.isShown) return
         val ctx = view.context
         val blurOpened = blurOpenedMethod?.let { runCatching { it.invoke(null, ctx) as Boolean }.getOrNull() } ?: true
         if (dimNoted.add(view)) {
