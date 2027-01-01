@@ -27,6 +27,7 @@ import com.os4.musiccover.immersive.ImmersiveHost;
 import com.os4.musiccover.island.MiniPlayerRuntime;
 import com.os4.musiccover.lyrics.AppleLyrics;
 import com.os4.musiccover.pickup.PickupIsland;
+import com.os4.musiccover.quicktools.QuickToolsRuntime;
 import com.os4.musiccover.shade.ShadeLayer;
 import com.os4.musiccover.transit.AmapFocus;
 import com.os4.musiccover.transit.AmapImmerse;
@@ -287,6 +288,9 @@ public final class HotReload {
         if (com.os4.musiccover.pickup.PickupObserver.INSTANCE.observing()) {
             return "an order is being watched";
         }
+        if (QuickToolsRuntime.busy()) {
+            return "quick tools panel is open or animating";
+        }
         return null;
     }
 
@@ -313,6 +317,7 @@ public final class HotReload {
             out.add(new Object[]{"clock", Main.sContainer});
             out.add(new Object[]{"mediacard", MediaCard.save()});
             out.add(new Object[]{"island", MiniPlayerRuntime.save()});
+            out.add(new Object[]{"quicktools", QuickToolsRuntime.save()});
             // The combines, and the policy flows the running collection actually reads: the
             // combine is collected once (stateIn Eagerly), so only those flows can still move it.
             out.add(new Object[]{"notifsink", Main.sNotificationSink.owners()});
@@ -671,6 +676,7 @@ public final class HotReload {
                 Object[] core = null;
                 Object card = null;
                 Object[] island = null;
+                Object[] quicktools = null;
                 Object[] notifSink = null;
                 Object[] notifPolicy = null;
                 android.view.View container = null;
@@ -691,6 +697,9 @@ public final class HotReload {
                         case "island":
                             if (f[1] instanceof Object[]) island = (Object[]) f[1];
                             break;
+                        case "quicktools":
+                            if (f[1] instanceof Object[]) quicktools = (Object[]) f[1];
+                            break;
                         case "notifsink":
                             if (f[1] instanceof Object[]) notifSink = (Object[]) f[1];
                             break;
@@ -704,6 +713,7 @@ public final class HotReload {
                 final Object[] fCore = core;
                 final Object fCard = card;
                 final Object[] fIsland = island;
+                final Object[] fQuickTools = quicktools;
                 final Object[] fNotifSink = notifSink;
                 final Object[] fNotifPolicy = notifPolicy;
                 final android.view.View fContainer = container;
@@ -746,6 +756,12 @@ public final class HotReload {
                                         ? (android.view.View) fIsland[0] : null,
                                 fIsland.length > 1 ? fIsland[1] : null,
                                 fIsland.length > 2 ? fIsland[2] : null));
+                    }
+                    if (fQuickTools != null) {
+                        step("quicktools", () -> QuickToolsRuntime.adopt(
+                                fQuickTools[0] instanceof android.view.View
+                                        ? (android.view.View) fQuickTools[0] : null,
+                                fQuickTools.length > 1 ? fQuickTools[1] : null));
                     }
                     if (fContainer != null) {
                         if (!step("container", () -> Main.onContainerAttached(fContainer))) {

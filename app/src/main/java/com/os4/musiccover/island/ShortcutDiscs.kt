@@ -3,6 +3,7 @@ package com.os4.musiccover.island
 import com.os4.musiccover.cover.CoverMorphMotion
 import com.os4.musiccover.Main
 import com.os4.musiccover.Gen
+import com.os4.musiccover.quicktools.QuickToolsRuntime
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.view.ViewConfiguration
@@ -116,6 +117,7 @@ internal class ShortcutDiscs(
             val shown = placed && discsWanted && button.isShown && button.width > 0 && button.height > 0
             var disc = discs[side]
             if (!shown) {
+                if (side == 0) QuickToolsRuntime.onLeftDiscFrame(false, 0f, 0f, 1f, 0f, 1f, d)
                 if (disc != null && disc.visibility != View.GONE) disc.visibility = View.GONE
                 clearButtonSqueeze(side)
                 continue
@@ -157,20 +159,31 @@ internal class ShortcutDiscs(
             if (depth != null) buttonDepth = min(buttonDepth ?: 1f, depth)
             val fade = if (screenFade == 0f) 0f
                 else chainFade(button, disc.parent as? View ?: views.host)
+            if (side == 0) {
+                val iconScale = squeeze.iconScale(0) *
+                    (rowState.configuredHeightDp / MiniPlayerConfig.DEFAULT_HEIGHT_DP)
+                QuickToolsRuntime.onLeftDiscFrame(true, cx, discPoint[1], zoom, fade, iconScale, d)
+                if (QuickToolsRuntime.suppressLeftDisc()) {
+                    if (disc.alpha != 0f) disc.alpha = 0f
+                    continue
+                }
+            }
             // Placed and zoomed with the button; its squeeze is its shape, at its own pixels.
+            val pressScale = if (side == 0) QuickToolsRuntime.leftDiscPressScale() else 1f
+            val effectiveZoom = zoom * pressScale
             var tx = cx - frame / 2f - disc.left
             var ty = discPoint[1] - frame / 2f - disc.top
             // At rest on whole pixels, as the pill (MiniPlayerView.rest): the glass is drawn on
             // the pixel grid and the outline clip is not, so a disc left on a half pixel had its
             // rim cut into steps on one side - a button centre at x.5 on a 1280px screen
             // (warsaw, 2026-09-30), while the pill beside it on whole pixels was smooth.
-            if (kotlin.math.abs(zoom - 1f) < 0.0005f && squeeze.discShift(side) == 0f) {
+            if (kotlin.math.abs(effectiveZoom - 1f) < 0.0005f && squeeze.discShift(side) == 0f) {
                 tx = kotlin.math.round(tx)
                 ty = kotlin.math.round(ty)
                 if (disc.translationX != tx) disc.translationX = tx
                 if (disc.translationY != ty) disc.translationY = ty
             }
-            setIfChanged(disc, tx, ty, zoom, zoom, fade)
+            setIfChanged(disc, tx, ty, effectiveZoom, effectiveZoom, fade)
             disc.setShape((d * squeeze.discScaleX(side)).roundToInt().coerceIn(1, frame),
                 (d * squeeze.discScaleY(side)).roundToInt().coerceIn(1, frame))
             squeezeButton(side, button, d)
@@ -501,15 +514,37 @@ internal class ShortcutDiscs(
      * the picture (#18, measured: the disc's pixels over the subject equal the subject's). Right
      * before the buttons' own branch in keyguard_root_view it is over the subject and under the
      * icon, and otherwise stacked exactly as the buttons are, the shade's blur included.
+     *
+     * Found by walking up from the button, not by waiting for StackHost.findRow to populate
+     * followRoot once the island pill has been visible. Until the island has
+     * ever appeared the discs fell back to the window root, under the whole keyguard root, while
+     * QuickTools' ring sits inside keyguard_root_view - two layers - and the coordinates and zoom
+     * handed to it were in the host's space instead of keyguard_root_view's, so the two parted
+     * in the AOD zoom.
      */
+    // Resolved once per button and revalidated with a pointer walk. Looking the name up on every
+    // pre-draw - and throwing NotFoundException on the id-less FrameLayout above the button row -
+    // was per-frame work the old followRoot reference check did not do.
+    private var discParentCache: WeakReference<ViewGroup>? = null
+    private var discParentCacheFor: WeakReference<View>? = null
+
     fun discParent(): ViewGroup {
-        val cached = views.followRoot?.get()
-        val root = shortcutRoot(views.left, views.host, cached, { it.parent as? View }) {
+        val left = views.left
+        val cached = discParentCache?.get()?.takeIf {
+            discParentCacheFor?.get() === left && it.isAttachedToWindow
+        }
+        val root = shortcutRoot(left, views.host, cached, { it.parent as? View }) {
             it is ViewGroup && it.id != View.NO_ID &&
                 runCatching { it.resources.getResourceEntryName(it.id) }.getOrNull() == "keyguard_root_view"
         }
-        if (root !== cached) edits.followRoot = root?.let { WeakReference(it) }
-        return root as? ViewGroup ?: views.host
+        val parent = root as? ViewGroup
+        if (parent !== discParentCache?.get() || discParentCacheFor?.get() !== left) {
+            discParentCache = parent?.let { WeakReference(it) }
+            discParentCacheFor = parent?.let { WeakReference(left) }
+        }
+        // Doze and row positioning also need the resolved root on the first wake.
+        if (parent !== views.followRoot?.get()) edits.followRoot = parent?.let { WeakReference(it) }
+        return parent ?: views.host
     }
 
     /** Right before the buttons' branch in [parent], with nothing but the other disc between. */

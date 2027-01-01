@@ -24,9 +24,10 @@ sealed interface Route : NavKey {
     data object MiniPlayer : Route
     data object Transit : Route
     data object FpQuick : Route
+    data object QuickTools : Route
 
     /** [forShortcut]: whether the picked app is one step towards one of its shortcuts. */
-    data class FpAppPick(val forShortcut: Boolean) : Route
+    data class FpAppPick(val forShortcut: Boolean, val target: String = "fp") : Route
 
-    data class FpShortcutPick(val pkg: String, val label: String) : Route
+    data class FpShortcutPick(val pkg: String, val label: String, val target: String = "fp") : Route
 }

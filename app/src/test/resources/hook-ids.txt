@@ -145,6 +145,8 @@ sysui.pickup.icon
 sysui.pickup.icon_async
 sysui.pickup.icon_visibility
 sysui.pickup.top_activity
+sysui.quicktools.dark_mode
+sysui.quicktools.shortcut_views
 sysui.ride_exit.notification
 sysui.ride_exit.top_activity
 sysui.screen.sleep

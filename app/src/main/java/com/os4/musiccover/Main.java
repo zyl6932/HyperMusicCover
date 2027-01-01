@@ -53,6 +53,7 @@ import com.os4.musiccover.transit.AmapTransitScene;
 import com.os4.musiccover.transit.RideCodeExit;
 import com.os4.musiccover.pickup.PickupCloud;
 import com.os4.musiccover.pickup.PickupCodeIsland;
+import com.os4.musiccover.quicktools.QuickToolsRuntime;
 import com.os4.musiccover.pickup.PickupPark;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
@@ -784,6 +785,8 @@ public class Main extends XposedModule {
                 Feature.of("feature:pass_blur_scale", false, c -> PassBlurScaleFix.install()),
                 // The mini player hangs off the shortcut row, not the clock container.
                 Feature.of("feature:mini_player", false, c -> MiniPlayerRuntime.install(c.host)),
+                // HarmonyOS-style bottom-left QuickTools radial menu.
+                Feature.of("feature:quick_tools", false, c -> QuickToolsRuntime.install(c.host)),
                 // The clock's colour extraction once it is still, not on every step.
                 Feature.of("feature:palette_throttle", false,
                         c -> PaletteThrottle.INSTANCE.install(c.host)),
@@ -1738,6 +1741,14 @@ public class Main extends XposedModule {
                     Xp.w(TAG + "immersive lifecycle failed: " + t);
                 }
                 if (Intent.ACTION_SCREEN_OFF.equals(a)) CoverMorphLayer.cancel();
+                // The QuickTools panel is held by a finger the screen going off takes away. With
+                // the AOD off (or no doze signal) the finger's cancel and the doze scene change
+                // never arrive, so the panel and its blur would ride through the wake.
+                try {
+                    if (Intent.ACTION_SCREEN_OFF.equals(a)) QuickToolsRuntime.onScreenOff();
+                } catch (Throwable t) {
+                    Xp.w(TAG + "quicktools screen-off failed: " + t);
+                }
                 // Boot can be before the keyguard is built now (bootAtStart). What is above goes
                 // through views that are null until then, and does nothing; what is below gives
                 // back the clock, the depth layer and the card, none of which exists yet - and was
@@ -3795,7 +3806,7 @@ public class Main extends XposedModule {
      * Falling back to false when the tree cannot be resolved keeps the tap working on a build
      * that renamed these views, rather than silently switching the whole feature off.
      */
-    static boolean controlCenterUp() {
+    public static boolean controlCenterUp() {
         View cc = findSysuiView("control_center_container");
         if (!(cc instanceof ViewGroup)) return false;
         View content = findByName(cc, "content_container");

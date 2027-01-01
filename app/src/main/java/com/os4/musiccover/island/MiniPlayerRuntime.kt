@@ -660,6 +660,7 @@ object MiniPlayerRuntime {
         materialGeneration++
         synchronized(bumpCounts) { bumpCounts[cause]++ }
         lastBump = cause
+        com.os4.musiccover.quicktools.QuickToolsRuntime.onGlassMaterialChanged(materialGeneration)
     }
 
     internal fun onHyperLightSfgChanged() {
@@ -733,6 +734,17 @@ object MiniPlayerRuntime {
 
     /** A recipe arriving for what the islands wear now dresses them again; any other is only kept. */
     private fun installMaterial(classLoader: ClassLoader) {
+        com.os4.musiccover.quicktools.QuickToolsRuntime.registerGlassDresser(
+            generationProvider = { materialGeneration },
+            dresser = { target ->
+                val cl = loader ?: target.context.classLoader
+                material(target, cl, notificationStyle = true)
+            },
+            inkProvider = {
+                val ctx = Main.sAppCtx ?: return@registerGlassDresser null
+                runCatching { IslandMaterial.ink(ctx)[1] }.getOrNull()
+            },
+        )
         IslandMaterial.install(classLoader) { key ->
             if (IslandMaterial.wouldWear(key)) {
                 bumpGeneration(BUMP_RECIPE)
@@ -913,7 +925,8 @@ object MiniPlayerRuntime {
 
     /** One frame of the AOD's colours on one view, as the card's listener puts them on its media_bg. */
     private fun dimView(view: ImageView, args: Array<Any?>) {
-        if (!view.isAttachedToWindow) return
+        // Hidden QuickTools items are not drawn; avoid per-frame reflection for them.
+        if (!view.isAttachedToWindow || !view.isShown) return
         // Even one notification blend or flat fill would override the SFG lock screen base.
         if ((view as? MaterialElement)?.sfg != null) return
         val ctx = view.context
@@ -1143,6 +1156,7 @@ object MiniPlayerRuntime {
         syncSfg(root.context, config)
         syncNotificationGrouping(root.context)
         val host = root.rootView as? ViewGroup ?: return
+        clearLegacyBlurWinType(host)
         val old = synchronized(controllers) { controllers[host] }
         if (!config.getBoolean(MiniPlayerConfig.ENABLED)) {
             if (old != null) releaseHeld(host, old)
@@ -1192,6 +1206,30 @@ object MiniPlayerRuntime {
         Gen.attachState(host, listener)
         Gen.attachState(left, shortcutDetach)
         Gen.attachState(right, shortcutDetach)
+    }
+
+    /**
+     * Earlier builds marked the shade window with MiuiBlurUtils.setMiBlurWinType, a window type
+     * ElementSurfaceModel sets only on its own SurfaceControlViewHost (#186). The ViewRootImpl
+     * keeps it for the window's whole life, so a hot reload onto this build would leave the
+     * window marked - rounded corners still lost on layers under the shade and auxiliary
+     * transactions still sent every frame - until SystemUI restarts. Clear that one leftover:
+     * send type 0 to SurfaceFlinger, then mark the VRI unset so it stops sending the rest.
+     */
+    private fun clearLegacyBlurWinType(host: View) {
+        runCatching {
+            val vri = View::class.java.getMethod("getViewRootImpl").invoke(host) ?: return
+            val type = runCatching { Xp.getObjectField(vri, "mMiBlurWinType") as? Int }.getOrNull()
+            if (type != 1) return
+            val cleared = View::class.java.getMethod("setMiBlurWinType", Int::class.javaPrimitiveType)
+                .invoke(host, 0) as? Boolean ?: false
+            if (!cleared) {
+                Xp.log("MCMini: legacy blur window type not cleared: not supported")
+                return
+            }
+            Xp.setObjectField(vri, "mMiBlurWinType", -1)
+            Xp.log("MCMini: cleared the shade's legacy blur window type")
+        }.onFailure { Xp.log("MCMini: legacy blur window type not cleared: $it") }
     }
 
     private fun resolveShortcuts(controller: Any?): Pair<View, View>? = runCatching {
@@ -2177,7 +2215,10 @@ object MiniPlayerRuntime {
      * it tints and shapes a blur that an ancestor container provides, and that container is
      * what blurs through the window to the wallpaper. The pill hangs off the window root with
      * no such ancestor - the element alone drew nothing at all - so the pill is made a
-     * container the way ElementSurfaceModel.updateBlurContainer makes one.
+     * container the way ElementSurfaceModel.updateBlurContainer makes one - except for its
+     * window type: that container lives in a SurfaceControlViewHost of its own, while the pill
+     * shares the shade window, whose type outlives the pill and marks every layer under it
+     * (#186).
      */
     internal fun material(view: ImageView, classLoader: ClassLoader,
                           notificationStyle: Boolean = false) {
@@ -2213,10 +2254,10 @@ object MiniPlayerRuntime {
                 val big = radius("notification_glass_big_blur_max_radius")
                 View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
                     Int::class.javaPrimitiveType).invoke(container, small, big)
-                runCatching {
-                    Class.forName("miuix.core.util.MiuiBlurUtils", false, classLoader)
-                        .getMethod("setMiBlurWinType", View::class.java).invoke(null, container)
-                }
+                // No setMiBlurWinType here (#186). ElementSurfaceModel calls it on its own
+                // SurfaceControlViewHost window; the shade window keeps it for the window's
+                // whole life, and with it SurfaceFlinger drops the rounded corners of layers
+                // under the shade while ViewRootImpl sends an auxiliary transaction every frame.
                 if (notificationStyle) matchRowContainer(container)
                 sfg?.container(container, small, big)
             } }

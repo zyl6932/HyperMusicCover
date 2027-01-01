@@ -49,7 +49,7 @@ public final class ChargeAnim {
      * dead. This way a build that renames the class answers "no" and leaves the tap exactly as
      * it was, which is the same bargain bouncerUp and controlCenterUp make.
      */
-    static boolean chargeAnimUp() {
+    public static boolean chargeAnimUp() {
         View v = Main.sContainer;
         if (v == null) return false;
         View root = v.getRootView();
