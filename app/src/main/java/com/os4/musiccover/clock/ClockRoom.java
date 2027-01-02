@@ -36,7 +36,10 @@ public final class ClockRoom {
         float room = roomForRowsNow(requested);
         // An empty stack must immediately give back the edited clock position. Easing from
         // an old notification constraint across a doze can otherwise retain a squeezed pose.
-        float out = sRoomUnobstructed ? resetClockRoom(room) : easeRoom(room);
+        // After the fold, the OEM is already settling the last visible rows. Do not
+        // start another room animation when their positions replace the spring endpoint.
+        boolean foldedHandoff = MiniPlayerRuntime.springClockClosing() && ClockViews.anchoredStyle();
+        float out = sRoomUnobstructed || foldedHandoff ? resetClockRoom(room) : easeRoom(room);
         learnSpreadEnds(out);
         return out;
     }
@@ -47,6 +50,25 @@ public final class ClockRoom {
      * the stack island open as the list. NaN until seen.
      */
     static float sSpreadOpenY = Float.NaN, sSpreadListY = Float.NaN;
+    private static float sFoldedSpringY = Float.NaN;
+
+    public static void rememberSpringFoldClock() {
+        sFoldedSpringY = spreadClockY(Float.MAX_VALUE);
+    }
+
+    public static void clearSpringFoldClock() {
+        sFoldedSpringY = Float.NaN;
+    }
+
+    public static boolean useDirectSpringClockFrame(float requested) {
+        if (MiniPlayerRuntime.springClockClosing()) return true;
+        if (Float.isNaN(sFoldedSpringY)) return false;
+        // SystemUI may publish the same folded target again after the rows' handoff.
+        // A different target belongs to a new clock or notification transition.
+        if (Main.keyguardLocked() && Math.abs(requested - sFoldedSpringY) <= 1f) return true;
+        clearSpringFoldClock();
+        return false;
+    }
 
     private static void learnSpreadEnds(float out) {
         if (Float.isNaN(out) || out >= Float.MAX_VALUE / 2f) return;
@@ -268,6 +290,7 @@ public final class ClockRoom {
      * The shown/raw pair is cleared so the next generation seeds from where the clock now is.
      */
     public static void retire() {
+        clearSpringFoldClock();
         Gen.unframe(ROOM_FRAME);
         sRoomEasing = false;
         sRoomSoft = 0f;

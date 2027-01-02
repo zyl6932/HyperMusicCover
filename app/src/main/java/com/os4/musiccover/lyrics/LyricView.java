@@ -391,12 +391,8 @@ final class LyricView extends View {
         public boolean frame() {
             if (!isAttachedToWindow() || LyricWindow.parked(LyricView.this)) return false;
             noteFrameGap(now());
-            if (step()) {
-                invalidate();
-                // In its own window: synced now, ahead of the lock screen's. See drawFirst.
-                // Its traversal re-enters preDraw; the frame stays active through that call.
-                if (LyricWindow.owns(LyricView.this)) LyricWindow.drawFirst(LyricView.this);
-            }
+            // In its own window the sync is made from the lock screen's draw (LyricWindow.HOST_DRAW).
+            if (step()) invalidate();
             return needsFrames();
         }
 
